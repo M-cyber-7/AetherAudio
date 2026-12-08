@@ -1,9 +1,27 @@
 # Aether Audio
 
-Split songs and videos into their parts - **vocals, drums, bass, piano, guitar and the rest** - with AI models that run
-on your own computer. One `AetherAudio.jar` works on **Windows, macOS and Linux**.
+**Remove the music from videos**, with AI models that run on your own computer. One `AetherAudio.jar` works on
+**Windows, macOS and Linux**.
 
 ![The Separate tab](docs/screenshots/separate.png)
+
+## Why this project exists
+
+The main goal of Aether Audio is to **remove music from videos** - not the other way round. It is not meant as a tool
+for taking the music out of things to keep it.
+
+You will see that the app can still save the music as its own file, and the interface does not block it. That is on
+purpose, because of **Flip** in the Editor: it lets one person do the AI work once and others benefit from it.
+
+1. I run the AI on my computer and get the music from a video as a separate file.
+2. In the **Editor**, I **Flip** that file (turn the sound upside down).
+3. I send the flipped file to a friend who has the same video.
+4. My friend adds it over their video in the Editor. The music and the flipped music cancel each other out.
+
+My friend gets the video without the music and **does not need to run the AI** on the same video again - no models, no
+powerful computer and no waiting for separation. (They still need the app with Python and FFmpeg for the Editor.)
+
+This works well only when both people have the very same video file, and the flipped file is sent as WAV or FLAC.
 
 ## What it does
 
@@ -33,7 +51,8 @@ the app then uses the full File Explorer window to choose files and folders.
 
 ### 2. Start the app
 
-Download `AetherAudio.jar` (from the Releases page, or build it - see below), then:
+Download `AetherAudio.jar` (from the Releases page, or build it - see below; [RELEASES.md](RELEASES.md) lists what
+changed), then:
 
 | System | How |
 |---|---|
