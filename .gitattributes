@@ -1,0 +1,10 @@
+# Normalise text files to LF in the repository
+* text=auto
+
+# scripts must keep the line endings their system expects, even in a Windows checkout
+*.sh  text eol=lf
+*.bat text eol=crlf
+
+# binary files
+*.jar binary
+*.png binary

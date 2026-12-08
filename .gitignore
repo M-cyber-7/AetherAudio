@@ -1,0 +1,21 @@
+# build output (AetherAudio.jar itself is kept so people can download and run it)
+build/
+
+# local test runs and their media - not part of the project
+_test/
+
+# AI models: large, each with its own licence (models/README.md explains)
+models/*
+!models/README.md
+
+# portable-mode settings next to the jar
+aether-data/
+
+# Python and editor clutter
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
