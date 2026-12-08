@@ -150,9 +150,6 @@ public final class App {
             }
         } catch (RuntimeException ignored) {
         }
-        frame.getRootPane().putClientProperty("JRootPane.titleBarBackground", Theme.BG);
-        frame.getRootPane().putClientProperty("JRootPane.titleBarForeground", Theme.TEXT);
-        frame.getRootPane().putClientProperty("JRootPane.titleBarShowIcon", true);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.BG);
@@ -218,6 +215,10 @@ public final class App {
 
         showPage("separate");
         frame.setVisible(true);
+        // only after the window exists: FlatLaf's title bar (Linux) fails with a NullPointerException before that
+        frame.getRootPane().putClientProperty("JRootPane.titleBarBackground", Theme.BG);
+        frame.getRootPane().putClientProperty("JRootPane.titleBarForeground", Theme.TEXT);
+        frame.getRootPane().putClientProperty("JRootPane.titleBarShowIcon", true);
         Scaling.watch(frame);
         if (adopted) {
             fireSetup();
@@ -277,7 +278,7 @@ public final class App {
     public List<String> problems() {
         List<String> p = new ArrayList<>();
         if (!pythonFound) {
-            p.add("Python 3.9 or newer was not found");
+            p.add("Python 3.10 or newer was not found");
             return p;
         }
         if (setup == null) {
@@ -288,10 +289,14 @@ public final class App {
         if (!flag("numpy")) p.add("numpy is not installed");
         if (!flag("soundfile")) p.add("soundfile is not installed");
         if (!flag("yaml")) p.add("PyYAML is not installed");
-        if (!flag("demucs")) p.add("demucs is not installed");
-        if (!flag("audio_separator")) p.add("audio-separator is not installed");
+        if (!flag("demucs")) p.add("demucs " + missing("demucs"));
+        if (!flag("audio_separator")) p.add("audio-separator " + missing("audio_separator"));
         if (setup.get("ffmpeg") == null) p.add("FFmpeg was not found");
         return p;
+    }
+
+    private String missing(String module) {
+        return setup.get(module + "_error") != null ? "failed to load" : "is not installed";
     }
 
     public boolean isEngineReady() {

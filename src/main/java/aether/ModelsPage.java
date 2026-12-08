@@ -559,7 +559,8 @@ public final class ModelsPage extends JPanel {
         card.add(Widgets.vgap(8));
         GuidePage.Wrap intro = new GuidePage.Wrap("Popular free models on Hugging Face, made by their own authors. Download "
                 + "<b>both files</b> of a model, then drop them here together. New models do not always work with the engine, "
-                + "and each has its own terms of use.", Theme.MUTED);
+                + "and each has its own terms of use. Some model files can run code on your computer, so only add models "
+                + "from authors you trust.", Theme.MUTED);
         intro.setAlignmentX(0f);
         card.add(intro);
         for (String[] m : MORE) {

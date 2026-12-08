@@ -29,7 +29,7 @@ Aether Audio's main goal is to **remove music from videos**, using AI models tha
 ### Before you start
 
 * **Java 11 or newer** to open the app.
-* **Python 3.9+** and **FFmpeg** for separating and editing. The Guide tab shows how to install them.
+* **Python 3.10+** and **FFmpeg** for separating and editing. The Guide tab shows how to install them.
 * **AI models are not included.** Add them in the Models tab.
 
 ### Known limits

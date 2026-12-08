@@ -40,7 +40,8 @@ Light and dark theme, a clockwork look with gears (animations can be switched of
 |---|---|
 | ![Editor](docs/screenshots/editor.png) | ![Models](docs/screenshots/models.png) |
 
-Your files stay on your computer. Only the Download tab uses the internet, to fetch the link you give it.
+Your files stay on your computer. The Download tab uses the internet to fetch the link you give it. The first use of an
+MDX-Net (`.onnx`) or VR (`.pth`) model also downloads a small list of model settings from GitHub.
 
 ## Getting started
 
@@ -61,7 +62,7 @@ changed), then:
 
 ### 3. The AI engine (once per computer)
 
-The models are PyTorch programs, which Java cannot run, so the app uses **Python 3.9+** and **FFmpeg** for the heavy
+The models are PyTorch programs, which Java cannot run, so the app uses **Python 3.10+** and **FFmpeg** for the heavy
 work. The **Guide** tab shows these steps for your system, with ready-to-copy commands; in short:
 
 ```sh
@@ -70,7 +71,7 @@ python3 -m venv ~/aether-venv                      # Windows:  py -3 -m venv "$H
 
 # 2. the AI packages (the first command is large, 1-3 GB)
 ~/aether-venv/bin/python -m pip install torch torchaudio
-~/aether-venv/bin/python -m pip install numpy soundfile pyyaml demucs yt-dlp "audio-separator[cpu]"
+~/aether-venv/bin/python -m pip install numpy soundfile pyyaml audioread demucs yt-dlp "audio-separator[cpu]"
 #    Windows:  & "$HOME\aether-venv\Scripts\python.exe" -m pip install ...
 #    NVIDIA graphics card: see the Guide tab for the GPU versions (much faster).
 
@@ -86,6 +87,9 @@ Models are **not included** - they are large and each has its own licence. Open 
 models on Hugging Face (RoFormer models for vocals / instrumental / karaoke, and a large collection that includes the
 Demucs models `htdemucs` and `htdemucs_6s` for drums, bass, piano and guitar). Download the files a model needs and drop
 them onto the tab.
+
+**Only use models from authors you trust:** some model files (for example Demucs `.th`) can run code on your computer
+when they are loaded.
 
 ## Building from source
 

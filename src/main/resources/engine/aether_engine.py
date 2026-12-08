@@ -1187,6 +1187,14 @@ def do_check():
         info[mod] = importlib.util.find_spec(mod) is not None
     ff = find_ffmpeg()
     info["ffmpeg"] = ff
+    # being installed is not enough: import them, so a missing dependency shows up here and not in the middle of a job
+    for mod, target in (("demucs", "demucs.apply"), ("audio_separator", "audio_separator.separator")):
+        if info[mod]:
+            try:
+                importlib.import_module(target)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001
+                info[mod] = False
+                info[mod + "_error"] = str(exc) or exc.__class__.__name__
     try:
         import torch
         info["torch"] = torch.__version__

@@ -327,14 +327,14 @@ public final class SettingsPage extends JPanel {
         if (!app.isChecking()) {
             row = add(row, "Python", app.isPythonFound(), app.isPythonFound()
                     ? (s != null ? "Version " + s.get("python") + "  (" + app.engine.pythonText() + ")" : app.engine.pythonText())
-                    : "Not found - install Python 3.9 or newer");
+                    : "Not found - install Python 3.10 or newer");
             if (s != null) {
                 Object torch = s.get("torch");
                 row = add(row, "PyTorch", torch != null, torch != null ? "Version " + torch
                         : (s.get("torchError") != null ? "Failed to load: " + s.get("torchError") : "Not installed"));
                 row = add(row, "Graphics", true, app.gpuText());
-                row = add(row, "demucs", Json.bool(s.get("demucs"), false), Json.bool(s.get("demucs"), false) ? "Installed" : "Not installed");
-                row = add(row, "audio-separator", Json.bool(s.get("audio_separator"), false), Json.bool(s.get("audio_separator"), false) ? "Installed" : "Not installed");
+                row = add(row, "demucs", Json.bool(s.get("demucs"), false), packageText(s, "demucs"));
+                row = add(row, "audio-separator", Json.bool(s.get("audio_separator"), false), packageText(s, "audio_separator"));
                 boolean base = Json.bool(s.get("numpy"), false) && Json.bool(s.get("soundfile"), false) && Json.bool(s.get("yaml"), false);
                 row = add(row, "numpy, soundfile, PyYAML", base, base ? "Installed" : "Not all installed");
                 row = add(row, "yt-dlp (downloads)", Json.bool(s.get("yt_dlp"), false), Json.bool(s.get("yt_dlp"), false) ? "Installed" : "Not installed (only needed for the Download tab)");
@@ -344,6 +344,12 @@ public final class SettingsPage extends JPanel {
         }
         statusRows.revalidate();
         statusRows.repaint();
+    }
+
+    private static String packageText(Map<String, Object> s, String module) {
+        if (Json.bool(s.get(module), false)) return "Installed";
+        Object error = s.get(module + "_error");
+        return error != null ? "Failed to load: " + error : "Not installed";
     }
 
     private int add(int row, String name, boolean ok, String detail) {

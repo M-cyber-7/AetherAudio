@@ -215,8 +215,9 @@ public final class GuidePage extends JPanel {
                 + "and more - using AI models. Those parts are called <b>stems</b>. Typical uses: karaoke tracks, acapellas, instrumentals, "
                 + "practice-along tracks (mute your own instrument), remixes and sampling, and cleaning up the audio of a video.");
         p(c, "Everything runs <b>on your own computer</b>. Your files are never uploaded anywhere. "
-                + "(Only the Download tab talks to the internet, to fetch the link you give it - and if you choose a proxy or a "
-                + "server there, that link goes to it.)");
+                + "(The Download tab talks to the internet, to fetch the link you give it - and if you choose a proxy or a "
+                + "server there, that link goes to it. The first use of an MDX-Net or VR model also downloads a small list of "
+                + "model settings from GitHub.)");
         h(c, "The tabs");
         p(c, "<ul><li><b>Separate</b> - add files, choose a model and the stems you want, press Start. This is where you will spend your time.</li>"
                 + "<li><b>Editor</b> - change the sound of a video: remove it or keep it, add new audio files, or combine audio files into one.</li>"
@@ -274,7 +275,7 @@ public final class GuidePage extends JPanel {
         String venvPython = win ? "& \"$HOME\\aether-venv\\Scripts\\python.exe\"" : "~/aether-venv/bin/python";
 
         // 1. Python
-        step(setupBox, 1, "Install Python (3.9 or newer)",
+        step(setupBox, 1, "Install Python (3.10 or newer)",
                 win ? "Install it from the Microsoft Store / <code>python.org</code> (tick <b>Add python.exe to PATH</b>), or run:"
                         : mac ? "Install it with Homebrew (<code>brew.sh</code>), or from <code>python.org</code>:"
                         : "Use your package manager (shown for Debian/Ubuntu - use dnf/pacman on other distributions):");
@@ -292,16 +293,17 @@ public final class GuidePage extends JPanel {
 
         // 3. Packages
         String torch;
-        if (win) torch = cuda ? venvPython + " -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
+        if (win) torch = cuda ? venvPython + " -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu130"
                 : venvPython + " -m pip install torch torchaudio";
         else if (mac) torch = venvPython + " -m pip install torch torchaudio";
         else torch = cuda ? venvPython + " -m pip install torch torchaudio"
                 : venvPython + " -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu";
-        String rest = venvPython + " -m pip install numpy soundfile pyyaml demucs yt-dlp \"audio-separator[" + (cuda ? "gpu" : "cpu") + "]\"";
+        String rest = venvPython + " -m pip install numpy soundfile pyyaml audioread demucs yt-dlp \"audio-separator[" + (cuda ? "gpu" : "cpu") + "]\"";
         step(setupBox, 3, "Install the AI packages",
                 "Two commands - the first one is large (1-3 GB), so it takes a while. "
                         + (mac ? "Apple-silicon Macs use their graphics chip automatically." : cuda
-                        ? "This version uses your NVIDIA card (if the first command fails, use the command shown at <code>pytorch.org/get-started</code> for your card)."
+                        ? "This version uses your NVIDIA card (update its driver first). For a GTX 10-series or older card, use "
+                        + "<code>--index-url https://download.pytorch.org/whl/cu126</code> in the first command."
                         : "This version runs on the CPU only: slower, but works everywhere."));
         setupBox.add(code(torch));
         setupBox.add(Widgets.vgap(8));
@@ -355,7 +357,7 @@ public final class GuidePage extends JPanel {
         c.add(Widgets.vgap(12));
         p(c, "Where to get models: the <b>Get more models</b> box on the Models tab lists good ones on Hugging Face with the exact files "
                 + "to take. <b>Open page</b> shows the model in your browser; download both files from its <b>Files</b> section and drop them "
-                + "on the Models tab together. Download only models whose licence allows what you want to do. "
+                + "on the Models tab together. Download only models whose licence allows what you want to do. Some model files (for example Demucs <code>.th</code>) can run code on your computer when loaded, so only use models from authors you trust. "
                 + "Models are not included with this app. A model with a red <b>Status</b> is missing a file, usually its <code>.yaml</code>: add it and the status turns green.");
     }
 
@@ -500,8 +502,11 @@ public final class GuidePage extends JPanel {
         Widgets.Round c = card("help", "Troubleshooting");
         faq(c, "The badge says \"Setup needed\"",
                 "Open Settings and look for red dots. Follow the matching step in <b>One-time setup</b>, then press <b>Check again</b>.");
+        faq(c, "A package says \"Failed to load\" in Settings",
+                "The package is installed but something it needs is not. The line shows what is missing; for <code>audioread</code>, run the "
+                        + "second command of the setup steps again, then press <b>Check again</b>.");
         faq(c, "\"Python was not found\"",
-                "Install Python 3.9+ (on Windows tick <b>Add python.exe to PATH</b>), then <b>Check again</b>. If it is installed in an unusual place, put the full path of "
+                "Install Python 3.10+ (on Windows tick <b>Add python.exe to PATH</b>), then <b>Check again</b>. If it is installed in an unusual place, put the full path of "
                         + "<code>python</code> into <b>Settings &gt; Python program</b>.");
         faq(c, "My model list is empty",
                 "Open the <b>Models</b> tab and add a model (drop its files there). If you keep models somewhere else, change the <b>Models folder</b> on that tab. Press <b>Rescan</b> after copying files in by hand.");

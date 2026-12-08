@@ -125,11 +125,11 @@ public final class Engine {
         return false;
     }
 
-    /** Runs the candidate Python once and checks that it is 3.9 or newer. */
+    /** Runs the candidate Python once and checks that it is 3.10 or newer. */
     private boolean works(List<String> cmd) {
         try {
             List<String> full = new ArrayList<>(cmd);
-            full.addAll(List.of("-c", "import sys; assert sys.version_info >= (3, 9); print('ok')"));
+            full.addAll(List.of("-c", "import sys; assert sys.version_info >= (3, 10); print('ok')"));
             Process p = builder(full).start();
             p.getOutputStream().close();
             String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
