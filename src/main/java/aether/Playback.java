@@ -171,6 +171,13 @@ final class Playback {
         info = null;
     }
 
+    /** Like close(), and waits for FFmpeg to end, so that the file can be deleted (Windows locks it until then). */
+    void release() {
+        Session was = session;
+        close();
+        if (was != null) was.await();
+    }
+
     Info info() {
         return info;
     }
@@ -497,6 +504,18 @@ final class Playback {
         private void fail(String why) {
             finished = true;
             listener.failed(why);
+        }
+
+        /** Waits (briefly) until the decoder processes of an ended session are really gone. */
+        void await() {
+            for (Process p : processes) {
+                try {
+                    p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
 
         void end() {

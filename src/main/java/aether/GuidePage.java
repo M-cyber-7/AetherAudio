@@ -257,6 +257,10 @@ public final class GuidePage extends JPanel {
             rebuildSetup();
         }));
         pick.setAlignmentX(0f);
+        p(c, "<b>The quick way:</b> press the button below. Aether Audio looks for what is missing, shows you the list, and "
+                + "installs it after you agree. The steps further down do the same by hand.");
+        c.add(Widgets.left(Widgets.button("Install automatically", Widgets.Kind.PRIMARY, () -> Installer.start(app))));
+        c.add(Widgets.vgap(16));
         c.add(pick);
         c.add(Widgets.vgap(14));
         setupBox = new JPanel();
@@ -442,8 +446,10 @@ public final class GuidePage extends JPanel {
                 + "<b>play / pause</b> and <b>10 seconds forward</b>. Click the box (anywhere but a button) to open the Player tab; "
                 + "go to another tab and the picture slides back into the box and keeps playing.");
         p(c, "Plays music and video. Press <b>Add files</b> or <b>Add folder</b>, or drop files onto this tab. The first one starts "
-                + "by itself; double-click any line of the playlist to play it. <b>Remove</b> and <b>Clear</b> only empty the list, "
-                + "your files are not touched.");
+                + "by itself; double-click any line of the playlist to play it. Both buttons start in the folder where the "
+                + "Separate tab saves its results. <b>Remove</b> and <b>Clear</b> only empty the list, your files are not touched.");
+        p(c, "<b>Delete file</b> (or <b>Shift+Delete</b>) deletes the selected files from your computer, or the one that is loaded "
+                + "when nothing is selected. It asks first: move them to the Recycle Bin / Trash, or delete them for good.");
         p(c, "<ul><li><b>Previous</b>, <b>10 seconds back</b>, <b>Play / pause</b>, <b>10 seconds forward</b>, <b>Next</b> and <b>Stop</b>.</li>"
                 + "<li>Click or drag the long bar to move through the track.</li>"
                 + "<li><b>Shuffle</b> plays the list in random order. <b>Repeat</b> switches between off, the whole list, and one track.</li>"
@@ -501,7 +507,12 @@ public final class GuidePage extends JPanel {
     private void troubleshooting() {
         Widgets.Round c = card("help", "Troubleshooting");
         faq(c, "The badge says \"Setup needed\"",
-                "Open Settings and look for red dots. Follow the matching step in <b>One-time setup</b>, then press <b>Check again</b>.");
+                "Open Settings and press <b>Install automatically</b>. Or look for red dots, follow the matching step in "
+                        + "<b>One-time setup</b>, then press <b>Check again</b>.");
+        faq(c, "The automatic installation failed",
+                "The installation window shows why, and the same lines are kept in <code>install.log</code> in the settings folder. "
+                        + "Check the internet connection and free disk space, then press the button again: it only installs what is "
+                        + "still missing.");
         faq(c, "A package says \"Failed to load\" in Settings",
                 "The package is installed but something it needs is not. The line shows what is missing; for <code>audioread</code>, run the "
                         + "second command of the setup steps again, then press <b>Check again</b>.");

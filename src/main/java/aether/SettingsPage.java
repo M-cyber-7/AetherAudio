@@ -2,6 +2,7 @@ package aether;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -34,6 +35,7 @@ public final class SettingsPage extends JPanel {
     private final JPanel statusRows = new JPanel(new GridBagLayout());
     private final JLabel summary = Widgets.label("", 15f, Font.BOLD, Theme.TEXT);
     private final JTextField pythonField = new JTextField();
+    private final JButton install = Widgets.button("Install automatically", Widgets.Kind.PRIMARY, null);
     private final JTextArea logArea = new JTextArea();
     private final JLabel modelsPath = Widgets.label("", 14f, Font.PLAIN, Theme.TEXT);
     private final JLabel outPath = Widgets.label("", 14f, Font.PLAIN, Theme.TEXT);
@@ -56,10 +58,15 @@ public final class SettingsPage extends JPanel {
         JPanel head = new JPanel(new BorderLayout());
         head.setOpaque(false);
         head.add(summary, BorderLayout.WEST);
-        head.add(Widgets.button("Check again", Widgets.Kind.SECONDARY, () -> {
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        actions.setOpaque(false);
+        install.setToolTipText("Installs Python, FFmpeg, PyTorch and the AI packages - only the ones that are missing");
+        actions.add(install);
+        actions.add(Widgets.button("Check again", Widgets.Kind.SECONDARY, () -> {
             app.settings.set("pythonPath", pythonField.getText().trim());
             app.recheckSetup();
-        }), BorderLayout.EAST);
+        }));
+        head.add(actions, BorderLayout.EAST);
         head.setAlignmentX(0f);
         engine.add(head);
         engine.add(Widgets.vgap(10));
@@ -83,6 +90,7 @@ public final class SettingsPage extends JPanel {
         pr.setAlignmentX(0f);
         engine.add(pr);
         engine.setAlignmentX(0f);
+        install.addActionListener(e -> Installer.start(app));
         Responsive layout = new Responsive(1080, 36);
         col.add(layout);
         JPanel engineBox = Widgets.column();
@@ -312,6 +320,7 @@ public final class SettingsPage extends JPanel {
     // ------------------------------------------------------------------ status rows
     private void refreshStatus() {
         statusRows.removeAll();
+        install.setVisible(!app.isChecking() && !app.isEngineReady());
         int row = 0;
         Map<String, Object> s = app.setup();
         if (app.isChecking()) {

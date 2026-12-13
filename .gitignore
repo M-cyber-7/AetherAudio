@@ -1,5 +1,11 @@
-# build output (AetherAudio.jar itself is kept so people can download and run it)
+# compiled files and releases are never committed (people download them from the Releases page)
 build/
+dist/
+release/
+*.jar
+!lib/*.jar
+*.exe
+*.class
 
 # local test runs and their media - not part of the project
 _test/

@@ -23,7 +23,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** The two questions the Download page asks: "do you trust this server?" and "what about this playlist?". */
+/**
+ * The app's own question windows: "do you trust this server?" and "what about this playlist?" (Download page),
+ * and "delete these files?" (Player).
+ */
 final class Dialogs {
     private Dialogs() {}
 
@@ -81,6 +84,53 @@ final class Dialogs {
         row.setOpaque(false);
         for (JButton b : buttons) row.add(b);
         return row;
+    }
+
+    /** The answer to "delete these files?". */
+    enum Delete { CANCEL, TRASH, FOREVER }
+
+    /** Asks before files are deleted from the computer. Nothing is chosen by just pressing Enter or Escape. */
+    static Delete delete(App app, List<java.io.File> files, boolean canTrash) {
+        Delete[] result = {Delete.CANCEL};
+        boolean windows = System.getProperty("os.name", "").startsWith("Windows");
+        String bin = windows ? "Recycle Bin" : "Trash";
+        JPanel body = Widgets.column();
+        JLabel head = Widgets.heading(files.size() == 1 ? "Delete this file from your computer?"
+                : "Delete these " + files.size() + " files from your computer?");
+        head.setAlignmentX(0f);
+        body.add(head);
+        body.add(Widgets.vgap(10));
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < Math.min(5, files.size()); i++) {
+            names.append("<b>").append(escape(files.get(i).getName())).append("</b><br>")
+                    .append(escape(String.valueOf(files.get(i).getParent()))).append("<br>");
+        }
+        if (files.size() > 5) names.append("... and ").append(files.size() - 5).append(" more");
+        body.add(text(names.toString(), 430));
+        body.add(Widgets.vgap(10));
+        body.add(text(canTrash ? "From the " + bin + " you can get a file back. Some drives, such as USB sticks and network "
+                + "folders, have no " + bin + " and delete it for good."
+                : "This computer has no " + bin + " the app can use: deleted files cannot be brought back.", 430));
+        JButton cancel = Widgets.button("Cancel", Widgets.Kind.SECONDARY, null);
+        JButton forever = Widgets.button("Delete for good", canTrash ? Widgets.Kind.GHOST : Widgets.Kind.PRIMARY, null);
+        JButton trash = Widgets.button("Move to " + bin, Widgets.Kind.PRIMARY, null);
+        JDialog d = dialog(app, "Delete from computer", body,
+                canTrash ? buttonRow(cancel, forever, trash) : buttonRow(cancel, forever));
+        cancel.addActionListener(e -> d.dispose());
+        forever.addActionListener(e -> {
+            result[0] = Delete.FOREVER;
+            d.dispose();
+        });
+        trash.addActionListener(e -> {
+            result[0] = Delete.TRASH;
+            d.dispose();
+        });
+        d.setResizable(false);
+        d.pack();
+        d.setLocationRelativeTo(app.frame);
+        cancel.requestFocusInWindow();
+        d.setVisible(true);
+        return result[0];
     }
 
     /** The warning shown before anything is sent through somebody else's machine. */

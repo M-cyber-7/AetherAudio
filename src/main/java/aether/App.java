@@ -44,7 +44,7 @@ import java.util.Map;
 
 /** The main window plus the services every page shares (settings, engine, models, log, toast). */
 public final class App {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.2";
 
     public final Settings settings = new Settings();
     public final Engine engine;
@@ -250,7 +250,7 @@ public final class App {
                 checking = false;
                 fireSetup();
                 if (!isEngineReady()) {
-                    toast("The AI engine needs a one-time setup - see the Guide tab.", Toast.WARN);
+                    toast("The AI engine is not set up yet: open Settings and press Install automatically.", Toast.WARN);
                 }
             });
             reloadModels();

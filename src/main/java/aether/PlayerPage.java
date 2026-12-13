@@ -24,6 +24,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -59,6 +60,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -273,6 +275,13 @@ public final class PlayerPage extends JPanel {
         for (int code : new int[]{KeyEvent.VK_DELETE, KeyEvent.VK_BACK_SPACE}) {
             list.getInputMap().put(KeyStroke.getKeyStroke(code, 0), "remove");
         }
+        list.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, KeyEvent.SHIFT_DOWN_MASK), "delete");
+        list.getActionMap().put("delete", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                deleteSelected();
+            }
+        });
         list.getActionMap().put("remove", new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -301,6 +310,9 @@ public final class PlayerPage extends JPanel {
         edits.setOpaque(false);
         edits.add(Widgets.button("Remove", Widgets.Kind.GHOST, this::removeSelected));
         edits.add(Widgets.button("Clear", Widgets.Kind.GHOST, this::clear));
+        javax.swing.JButton wipe = Widgets.button("Delete file", Widgets.Kind.GHOST, this::deleteSelected);
+        wipe.setToolTipText("Delete from this computer, not only from the playlist (Shift+Delete)");
+        edits.add(wipe);
         side.add(edits, BorderLayout.SOUTH);
         side.setPreferredSize(new Dimension(280, 100));
 
@@ -373,13 +385,18 @@ public final class PlayerPage extends JPanel {
         screen.repaint();
     }
 
+    /** Both file windows start where the Separate tab saves its results (Settings &gt; Folders &gt; Results). */
+    private File startFolder() {
+        return app.settings.dir("outputDir").toFile();
+    }
+
     private void chooseFiles() {
-        List<File> files = Pickers.files(app.frame, "Choose audio or video files", null, true);
+        List<File> files = Pickers.files(app.frame, "Choose audio or video files", startFolder(), true);
         if (!files.isEmpty()) addFiles(files);
     }
 
     private void chooseFolder() {
-        File dir = Pickers.folder(app.frame, "Choose a folder with music or videos", app.settings.dir("downloadsDir").toFile());
+        File dir = Pickers.folder(app.frame, "Choose a folder with music or videos", startFolder());
         if (dir != null) addFiles(List.of(dir));
     }
 
@@ -391,6 +408,71 @@ public final class PlayerPage extends JPanel {
         history.removeAll(gone);
         played.removeAll(gone);
         countChanged();
+    }
+
+    /**
+     * Deletes files from the computer: the selected ones, or the loaded one when nothing is selected. Asks first,
+     * offering the Recycle Bin / Trash or deleting for good.
+     */
+    private void deleteSelected() {
+        List<Track> chosen = list.getSelectedValuesList();
+        if (chosen.isEmpty() && current != null) chosen = List.of(current);
+        if (chosen.isEmpty()) {
+            app.toast("Select a file in the playlist first.", App.Toast.WARN);
+            return;
+        }
+        Set<File> files = new LinkedHashSet<>();
+        for (Track t : chosen) files.add(t.file);
+        Dialogs.Delete how = Dialogs.delete(app, new ArrayList<>(files), canTrash());
+        if (how != Dialogs.Delete.CANCEL) delete(files, how == Dialogs.Delete.TRASH);
+    }
+
+    private static boolean canTrash() {
+        return Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.MOVE_TO_TRASH);
+    }
+
+    /** Lets go of the files, deletes them in the background, then takes the deleted ones off the playlist. */
+    void delete(Set<File> files, boolean toTrash) {
+        if (current != null && files.contains(current.file)) {
+            playback.release();                               // Windows cannot delete a file that is being read
+            unload();
+        }
+        Thread thread = new Thread(() -> {
+            Set<File> gone = new HashSet<>();
+            for (File f : files) if (deleteFile(f, toTrash)) gone.add(f);
+            SwingUtilities.invokeLater(() -> {
+                for (int i = model.size() - 1; i >= 0; i--) if (gone.contains(model.get(i).file)) model.remove(i);
+                history.removeIf(t -> gone.contains(t.file));
+                played.removeIf(t -> gone.contains(t.file));
+                countChanged();
+                for (File f : gone) app.log("Player: " + (toTrash ? "moved to the bin: " : "deleted: ") + f);
+                int left = files.size() - gone.size();
+                if (left > 0) {
+                    app.toast((left == 1 ? "A file" : left + " files") + " could not be deleted. It may be open in "
+                            + "another program, or you may not be allowed to delete it.", App.Toast.BAD);
+                } else {
+                    app.toast(gone.size() == 1 ? "File deleted." : gone.size() + " files deleted.", App.Toast.GOOD);
+                }
+            });
+        }, "aether-delete");
+        thread.start();
+    }
+
+    /** True when the file is gone afterwards. Tries a few times: a program reading it may need a moment to close. */
+    private static boolean deleteFile(File f, boolean toTrash) {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            if (!f.exists()) return true;
+            try {
+                if (toTrash ? Desktop.getDesktop().moveToTrash(f) : Files.deleteIfExists(f.toPath())) return true;
+            } catch (IOException | RuntimeException ignored) {
+            }
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return !f.exists();
     }
 
     private void clear() {

@@ -52,18 +52,24 @@ the app then uses the full File Explorer window to choose files and folders.
 
 ### 2. Start the app
 
-Download `AetherAudio.jar` (from the Releases page, or build it - see below; [RELEASES.md](RELEASES.md) lists what
-changed), then:
+Get the files from the [Releases page](https://github.com/M-cyber-7/AetherAudio/releases) (or build them - see
+below), then:
 
 | System | How |
 |---|---|
-| Windows | Double-click **`Run Aether Audio.bat`** (or the jar itself). |
-| macOS / Linux | Run `sh run.sh` in this folder, or `java -jar AetherAudio.jar`. On macOS, if a double-click is blocked, right-click the jar and choose Open. |
+| Windows | Double-click **`Aether Audio.exe`** (or `Run Aether Audio.bat` next to the jar, or the jar itself). |
+| macOS / Linux | Run `sh run.sh` next to the jar, or `java -jar AetherAudio.jar`. On macOS, if a double-click is blocked, right-click the jar and choose Open. |
 
 ### 3. The AI engine (once per computer)
 
 The models are PyTorch programs, which Java cannot run, so the app uses **Python 3.10+** and **FFmpeg** for the heavy
-work. The **Guide** tab shows these steps for your system, with ready-to-copy commands; in short:
+work.
+
+**The quick way:** open **Settings** and press **Install automatically**. The app looks for what is missing, shows you
+the list and installs it after you agree (with winget on Windows, Homebrew on macOS, apt / dnf / pacman on Linux, and
+pip for the AI packages).
+
+**By hand:** the **Guide** tab shows these steps for your system, with ready-to-copy commands; in short:
 
 ```sh
 # 1. a private Python environment (the app finds it by itself)
@@ -97,12 +103,15 @@ You need a **JDK 11 or newer** (a JDK 22+ also builds the Windows File Explorer 
 falls back to Java's own windows).
 
 ```sh
-build.bat          # Windows
+build.bat          # Windows: the jar and its starters
+build-exe.bat      # Windows: the same, plus "Aether Audio.exe" (also needs gcc and windres from MinGW / LLVM-MinGW)
 sh build.sh        # macOS / Linux
 ```
 
-This makes `AetherAudio.jar` with [FlatLaf](https://www.formdev.com/flatlaf/) (in `lib/`) bundled inside. There are no
-other dependencies and no build tool to install.
+Everything built goes to `release/<version>/`, which is not part of the repository. The version is `App.VERSION`.
+
+The jar has [FlatLaf](https://www.formdev.com/flatlaf/) (in `lib/`) bundled inside. There are no
+other Java dependencies and no build tool to install.
 
 ## How the code is organised
 
@@ -110,9 +119,10 @@ other dependencies and no build tool to install.
 src/main/java/aether/        the window (Java 11, Swing)
 src/main/java22/aether/      WinPicker - Windows' file/folder window, needs Java 22+ (loaded only when available)
 src/main/resources/engine/   aether_engine.py - the Python side: separation, editor, downloads, file info
+src/launcher/                the starters: run.sh, Run Aether Audio.bat and the .exe starter (launcher.c)
+src/tools/                   build helper that writes the .exe icon
 lib/                         FlatLaf, the look-and-feel library (Apache 2.0)
-build.bat, build.sh          build scripts
-Run Aether Audio.bat, run.sh launchers
+build.bat, build-exe.bat, build.sh   build scripts
 ```
 
 The window and the engine talk through a simple protocol: the app writes a request to a JSON file and starts
@@ -127,6 +137,7 @@ folder each time it changes.
 | `MiniPlayer` | The small player in the sidebar and the picture's flight between it and the Player tab. |
 | `Playback` | Media playback: FFmpeg decodes, raw sound goes to the sound card, frames are timed by the sound. |
 | `Engine` | Finds Python, runs the engine, turns its output into events. |
+| `Installer` | "Install automatically": finds what is missing, plans the commands and runs them. |
 | `Settings`, `Dirs` | Saved settings (`settings.properties`) and where files are kept. |
 | `Model`, `Json` | A model as the engine describes it; a small JSON reader/writer. |
 | `Pickers`, `WinPicker` | Choosing files and folders in each system's own window. |

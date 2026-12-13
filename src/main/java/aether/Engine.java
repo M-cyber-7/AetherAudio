@@ -158,6 +158,9 @@ public final class Engine {
                 if (new File(d).isDirectory() && !path.toString().contains(d)) path.append(File.pathSeparator).append(d);
             }
         }
+        for (String d : Installer.extraPath()) {
+            if (!path.toString().contains(d)) path.append(File.pathSeparator).append(d);
+        }
         env.put("PATH", path.toString());
         return pb;
     }

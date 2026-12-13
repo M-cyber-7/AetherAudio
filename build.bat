@@ -1,10 +1,16 @@
 @echo off
-rem Builds AetherAudio.jar (needs a JDK 11+ on PATH). Everything stays inside this folder.
+rem Builds release\<version>\AetherAudio.jar and its starters (needs a JDK 11+ on PATH).
+rem Everything stays inside this folder. The version is App.VERSION.
 setlocal
 cd /d "%~dp0"
 if exist build rmdir /s /q build
 mkdir build\classes
 set CP=lib\flatlaf-3.5.4.jar
+set "VER="
+for /f tokens^=2^ delims^=^" %%v in ('findstr /c:"String VERSION = " src\main\java\aether\App.java') do set "VER=%%v"
+if not defined VER goto :fail
+set "OUT=release\%VER%"
+if not exist "%OUT%" mkdir "%OUT%"
 javac --release 11 -encoding UTF-8 -Xlint:deprecation -cp %CP% -d build\classes src\main\java\aether\*.java || goto :fail
 rem the File Explorer file window needs Java 22+; with an older JDK the app uses Java's own windows
 javac --release 22 -encoding UTF-8 -d build\classes src\main\java22\aether\*.java || echo Note: built without the File Explorer file window ^(needs JDK 22 or newer^).
@@ -22,10 +28,12 @@ popd
 >> build\manifest.txt echo Multi-Release: true
 >> build\manifest.txt echo Enable-Native-Access: ALL-UNNAMED
 >> build\manifest.txt echo Add-Opens: java.desktop/sun.awt
-jar cfm AetherAudio.jar build\manifest.txt -C build\classes . || goto :fail
+jar cfm "%OUT%\AetherAudio.jar" build\manifest.txt -C build\classes . || goto :fail
+copy /y "src\launcher\Run Aether Audio.bat" "%OUT%\" >nul
+copy /y src\launcher\run.sh "%OUT%\" >nul
 echo.
-echo Built AetherAudio.jar
-echo Start the app with "Run Aether Audio.bat".
+echo Built %OUT%\AetherAudio.jar
+echo Start the app with "%OUT%\Run Aether Audio.bat".
 if "%1"=="" pause
 goto :eof
 :fail

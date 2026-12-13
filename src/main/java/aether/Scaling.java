@@ -1,6 +1,7 @@
 package aether;
 
 import javax.swing.JFrame;
+import javax.swing.RepaintManager;
 import javax.swing.Timer;
 import java.awt.Dimension;
 import java.awt.DisplayMode;
@@ -116,6 +117,8 @@ public final class Scaling {
     private static float chosen;           // scale set while running; 0 = none, or each screen's own
     private static Timer keeper;
     private static final Map<GraphicsDevice, Float> own = new HashMap<>();
+    private static Rectangle wanted;       // place and size the user gave the window, in real screen pixels
+    private static Rectangle placed;       // the bounds resize() set last; anything else means the user changed them
 
     /**
      * Switches the open window to the interface size in the settings, without a restart. The window keeps its place
@@ -201,30 +204,46 @@ public final class Scaling {
         }
     }
 
-    /** Re-creates the native window at the new scale, keeping its place and size on the screen. */
+    /**
+     * Re-creates the native window at the new scale, keeping its place and size on the screen.
+     *
+     * A small window at a large scale may have to grow to stay usable. The size the user had is remembered in real
+     * pixels, so going back to the smaller scale gives the old window back instead of keeping it big.
+     */
     private static void resize(JFrame frame, Double target) {
         GraphicsConfiguration gc = frame.getGraphicsConfiguration();
         double before = gc.getDefaultTransform().getScaleX();
         Rectangle old = frame.getBounds(), was = gc.getBounds();
         boolean maximized = (frame.getExtendedState() & JFrame.MAXIMIZED_BOTH) != 0;
         if (maximized) frame.setExtendedState(JFrame.NORMAL);
+        else if (wanted == null || !old.equals(placed)) {
+            wanted = new Rectangle((int) Math.round((old.x - was.x) * before), (int) Math.round((old.y - was.y) * before),
+                    (int) Math.round(old.width * before), (int) Math.round(old.height * before));
+        }
         frame.dispose();                                      // frees the native window only; the components live on
         apply(target);
-        // keep the same place and size in real pixels, as far as the screen and the minimum size allow
-        double k = before / gc.getDefaultTransform().getScaleX();
+        // Swing's repaint manager goes on drawing with the old scale (content twice too big, pieces in the wrong
+        // places), so it gets a new one
+        RepaintManager.setCurrentManager(null);
+        double after = gc.getDefaultTransform().getScaleX();
         Rectangle now = gc.getBounds();
         Insets in = Toolkit.getDefaultToolkit().getScreenInsets(gc);
         Rectangle screen = new Rectangle(now.x + in.left, now.y + in.top,
                 now.width - in.left - in.right, now.height - in.top - in.bottom);
         Dimension min = new Dimension(Math.min(960, screen.width - 40), Math.min(620, screen.height - 40));
-        int w = (int) Math.min(screen.width, Math.max(min.width, Math.round(old.width * k)));
-        int h = (int) Math.min(screen.height, Math.max(min.height, Math.round(old.height * k)));
-        int x = (int) Math.max(screen.x, Math.min(screen.x + screen.width - w, now.x + Math.round((old.x - was.x) * k)));
-        int y = (int) Math.max(screen.y, Math.min(screen.y + screen.height - h, now.y + Math.round((old.y - was.y) * k)));
+        Rectangle px = wanted != null ? wanted
+                : new Rectangle(0, 0, (int) Math.round(old.width * before), (int) Math.round(old.height * before));
+        int w = (int) Math.min(screen.width, Math.max(min.width, Math.round(px.width / after)));
+        int h = (int) Math.min(screen.height, Math.max(min.height, Math.round(px.height / after)));
+        int x = (int) Math.max(screen.x, Math.min(screen.x + screen.width - w, now.x + Math.round(px.x / after)));
+        int y = (int) Math.max(screen.y, Math.min(screen.y + screen.height - h, now.y + Math.round(px.y / after)));
         frame.setMinimumSize(min);
         frame.setBounds(x, y, w, h);
         frame.setVisible(true);
+        placed = frame.getBounds();
         if (maximized) frame.setExtendedState(frame.getExtendedState() | JFrame.MAXIMIZED_BOTH);
+        frame.getRootPane().revalidate();
+        frame.repaint();
     }
 
     /** Windows resets the scale when a screen is plugged in or its settings change: put the chosen one back. */
