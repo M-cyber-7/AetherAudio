@@ -78,11 +78,6 @@ public final class Engine {
         }));
     }
 
-    /** Takes over the Python that another Engine instance already found (used when the window is rebuilt). */
-    public void adopt(Engine other) {
-        this.python = other.python;
-    }
-
     // ------------------------------------------------------------------ python discovery
     public List<String> python() {
         return python;

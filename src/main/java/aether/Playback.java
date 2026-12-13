@@ -151,6 +151,8 @@ final class Playback {
     private Session session;             // null while stopped
     private double resumeAt;             // where play() starts while stopped
     private volatile float gain = 1f;
+    private volatile boolean mono;
+    private volatile Dsp.Equalizer equalizer;
     private volatile BufferedImage picture;
     private volatile boolean noSound;    // there is no audio device to play on
 
@@ -249,6 +251,16 @@ final class Playback {
         return picture;
     }
 
+    /** The equalizer of the Sound output tab. */
+    void equalizer(Dsp.Equalizer e) {
+        equalizer = e;
+    }
+
+    /** Both ears get the same: the two channels mixed together. */
+    void mono(boolean on) {
+        mono = on;
+    }
+
     /** Ends the current decoder processes, if any. */
     private void kill() {
         if (session != null) session.end();
@@ -326,6 +338,30 @@ final class Playback {
             }
         }
 
+        private final float[] samples = new float[2048];     // one block, as the equalizer wants it
+
+        private void equalize(byte[] b, int length) {
+            Dsp.Equalizer e = equalizer;
+            if (e == null || e.flat()) return;
+            int count = Math.min(length / 2, samples.length);
+            for (int i = 0; i < count; i++) samples[i] = (short) ((b[2 * i] & 0xff) | (b[2 * i + 1] << 8)) / 32768f;
+            e.process(samples, count / 2);
+            for (int i = 0; i < count; i++) {
+                int v = Math.round(samples[i] * 32767);
+                b[2 * i] = (byte) v;
+                b[2 * i + 1] = (byte) (v >> 8);
+            }
+        }
+
+        private void toMono(byte[] b, int length) {
+            for (int i = 0; i + 3 < length; i += 4) {
+                int left = (short) ((b[i] & 0xff) | (b[i + 1] << 8)), right = (short) ((b[i + 2] & 0xff) | (b[i + 3] << 8));
+                int both = (left + right) >> 1;
+                b[i] = b[i + 2] = (byte) both;
+                b[i + 1] = b[i + 3] = (byte) (both >> 8);
+            }
+        }
+
         private void pumpSound(InputStream in, SourceDataLine out) {
             byte[] buf = new byte[4096];
             int fill = 0;
@@ -336,6 +372,8 @@ final class Playback {
                 while (!dead && (n = in.read(buf, fill, buf.length - fill)) >= 0) {
                     fill += n;
                     int whole = fill & ~3;
+                    if (mono) toMono(buf, whole);
+                    equalize(buf, whole);
                     float g = gain;
                     if (g < 0.999f) {
                         for (int i = 0; i < whole; i += 2) {

@@ -2,7 +2,10 @@ package aether;
 
 import javax.swing.JFrame;
 import javax.swing.RepaintManager;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.DisplayMode;
 import java.awt.GraphicsConfiguration;
@@ -28,8 +31,8 @@ import java.util.Map;
  * scaling everything would look tiny, so the program raises Java's UI scale to match the screen.
  *
  * On Windows the scale is changed while the program runs: the two numbers Java itself rewrites when the Windows
- * display scaling changes are set, and the window is re-created around the same components (see {@link #applyLive}).
- * That needs "Add-Opens: java.desktop/sun.awt" in the jar's manifest. Where it is not possible (Linux), the program
+ * display scaling changes are set, and the open window is told that its screen has changed (see {@link #applyLive}).
+ * The window stays open. That needs "Add-Opens: java.desktop/sun.awt" in the jar's manifest. Where it is not possible (Linux), the program
  * restarts itself with Java's start-up option instead; the value is remembered and applied directly on later starts.
  *
  * Settings key "uiScale": "auto" (default) or a number such as "1.5". Key "autoScale": the value found by auto mode.
@@ -121,7 +124,7 @@ public final class Scaling {
     private static Rectangle placed;       // the bounds resize() set last; anything else means the user changed them
 
     /**
-     * Switches the open window to the interface size in the settings, without a restart. The window keeps its place
+     * Switches the open window to the interface size in the settings, without closing it. The window keeps its place
      * and size on the screen; everything in it stays as it is, running jobs included. Returns false when this
      * computer cannot do it (the caller then offers a restart).
      */
@@ -176,6 +179,9 @@ public final class Scaling {
         member("scaleX");
         member("scaleY");
         member("screen");
+        member("defaultConfig");
+        member("configs");
+        member("topLevels");
         member("setNativeScale", int.class, float.class, float.class);
     }
 
@@ -205,23 +211,46 @@ public final class Scaling {
     }
 
     /**
-     * Re-creates the native window at the new scale, keeping its place and size on the screen.
+     * What Java does when Windows reports a new scale, without its first step of asking Windows for the old one back:
+     * every screen forgets what it remembered and tells its windows.
+     */
+    private static void tellWindows() throws Exception {
+        for (GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            ((Field) member("defaultConfig")).set(d, null);
+            ((Field) member("configs")).set(d, null);
+            Object windows = ((Field) member("topLevels")).get(d);
+            windows.getClass().getMethod("notifyListeners").invoke(windows);
+        }
+    }
+
+    /** Sets the place and size Java believes a window has, without moving the window. */
+    private static void noteBounds(Component c, int x, int y, int width, int height) throws Exception {
+        Object access = Class.forName("sun.awt.AWTAccessor").getMethod("getComponentAccessor").invoke(null);
+        Class<?> type = Class.forName("sun.awt.AWTAccessor$ComponentAccessor");
+        type.getMethod("setLocation", Component.class, int.class, int.class).invoke(access, c, x, y);
+        type.getMethod("setSize", Component.class, int.class, int.class).invoke(access, c, width, height);
+    }
+
+    /**
+     * Gives the open window the new scale, keeping its place and size on the screen.
      *
      * A small window at a large scale may have to grow to stay usable. The size the user had is remembered in real
      * pixels, so going back to the smaller scale gives the old window back instead of keeping it big.
      */
-    private static void resize(JFrame frame, Double target) {
+    private static void resize(JFrame frame, Double target) throws Exception {
         GraphicsConfiguration gc = frame.getGraphicsConfiguration();
         double before = gc.getDefaultTransform().getScaleX();
         Rectangle old = frame.getBounds(), was = gc.getBounds();
         boolean maximized = (frame.getExtendedState() & JFrame.MAXIMIZED_BOTH) != 0;
-        if (maximized) frame.setExtendedState(JFrame.NORMAL);
-        else if (wanted == null || !old.equals(placed)) {
+        if (!maximized && ( wanted == null || !old.equals(placed))) {
             wanted = new Rectangle((int) Math.round((old.x - was.x) * before), (int) Math.round((old.y - was.y) * before),
                     (int) Math.round(old.width * before), (int) Math.round(old.height * before));
         }
-        frame.dispose();                                      // frees the native window only; the components live on
+        // for a maximised window the pixels it covers now, which stay the same
+        Rectangle covered = new Rectangle((int) Math.round((old.x - was.x) * before), (int) Math.round((old.y - was.y) * before),
+                (int) Math.round(old.width * before), (int) Math.round(old.height * before));
         apply(target);
+        tellWindows();
         // Swing's repaint manager goes on drawing with the old scale (content twice too big, pieces in the wrong
         // places), so it gets a new one
         RepaintManager.setCurrentManager(null);
@@ -231,19 +260,38 @@ public final class Scaling {
         Rectangle screen = new Rectangle(now.x + in.left, now.y + in.top,
                 now.width - in.left - in.right, now.height - in.top - in.bottom);
         Dimension min = new Dimension(Math.min(960, screen.width - 40), Math.min(620, screen.height - 40));
-        Rectangle px = wanted != null ? wanted
-                : new Rectangle(0, 0, (int) Math.round(old.width * before), (int) Math.round(old.height * before));
-        int w = (int) Math.min(screen.width, Math.max(min.width, Math.round(px.width / after)));
-        int h = (int) Math.min(screen.height, Math.max(min.height, Math.round(px.height / after)));
-        int x = (int) Math.max(screen.x, Math.min(screen.x + screen.width - w, now.x + Math.round(px.x / after)));
-        int y = (int) Math.max(screen.y, Math.min(screen.y + screen.height - h, now.y + Math.round(px.y / after)));
         frame.setMinimumSize(min);
-        frame.setBounds(x, y, w, h);
-        frame.setVisible(true);
-        placed = frame.getBounds();
-        if (maximized) frame.setExtendedState(frame.getExtendedState() | JFrame.MAXIMIZED_BOTH);
-        frame.getRootPane().revalidate();
+        if (maximized) {
+            // the window stays where it is; only Java's idea of its size in the new units is brought up to date
+            // (setBounds would do that too, but it takes a window out of the maximised state)
+            noteBounds(frame, (int) Math.round(now.x + covered.x / after), (int) Math.round(now.y + covered.y / after),
+                    (int) Math.round(covered.width / after), (int) Math.round(covered.height / after));
+            tellWindows();                                    // again, for drawing surfaces of that size
+        } else {
+            Rectangle px = wanted != null ? wanted : covered;
+            int w = (int) Math.min(screen.width, Math.max(min.width, Math.round(px.width / after)));
+            int h = (int) Math.min(screen.height, Math.max(min.height, Math.round(px.height / after)));
+            int x = (int) Math.max(screen.x, Math.min(screen.x + screen.width - w, now.x + Math.round(px.x / after)));
+            int y = (int) Math.max(screen.y, Math.min(screen.y + screen.height - h, now.y + Math.round(px.y / after)));
+            frame.setBounds(x, y, w, h);
+            placed = frame.getBounds();
+        }
+        measureAgain(frame);
+        // Java queues handing the new screen settings to the components, and text is measured with those
+        SwingUtilities.invokeLater(() -> measureAgain(frame));
+    }
+
+    private static void measureAgain(JFrame frame) {
+        forget(frame);
+        frame.validate();
         frame.repaint();
+    }
+
+    private static void forget(Component c) {
+        c.invalidate();                                       // drops the sizes remembered for it
+        if (c instanceof Container) {
+            for (Component child : ((Container) c).getComponents()) forget(child);
+        }
     }
 
     /** Windows resets the scale when a screen is plugged in or its settings change: put the chosen one back. */
@@ -257,7 +305,11 @@ public final class Scaling {
             double now = frame.getGraphicsConfiguration().getDefaultTransform().getScaleX();
             if (chosen > 0 && Math.abs(now - chosen) > 0.02) {
                 own.clear();                              // Windows has set its own values again
-                resize(frame, (double) chosen);
+                try {
+                    resize(frame, (double) chosen);
+                } catch (Exception failed) {
+                    keeper.stop();                        // Java without these internals: leave the size alone
+                }
             }
         });
         keeper.start();

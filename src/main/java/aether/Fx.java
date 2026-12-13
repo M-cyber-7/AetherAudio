@@ -15,7 +15,6 @@ import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.HierarchyEvent;
 import java.awt.geom.Ellipse2D;
-import java.awt.geom.Path2D;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -212,13 +211,13 @@ final class Fx {
     }
 
     // ================================================================== ambient particles
-    private static Color particleColor(int i) {
+    static Color particleColor(int i) {
         Color c;
         switch (i % 4) {
             case 0: c = Theme.blue(); break;
-            case 1: c = Theme.stemColor("drums"); break;
+            case 1: c = Theme.mix(Theme.blue(), Theme.ACCENT, 0.45); break;
             case 2: c = Theme.ACCENT; break;
-            default: c = Theme.stemColor("vocals");
+            default: c = Theme.mix(Theme.blue(), Color.WHITE, 0.3);
         }
         return Theme.isDark() ? c : Theme.mix(c, Theme.NAVY, 0.22);      // pastels need more weight on light paper
     }
@@ -227,7 +226,7 @@ final class Fx {
         return new Color(c.getRed(), c.getGreen(), c.getBlue(), Math.max(0, Math.min(255, Math.round(a * 255))));
     }
 
-    /** Slowly rising cogs, nuts, rivets and puffs of steam. Positions are fractions of the area, so resizing costs nothing. */
+    /** Slowly drifting parts in the decoration style (cogs and steam, bubbles, stars...). Positions are fractions of the area, so resizing costs nothing. */
     static final class Field {
         private final Random random = new Random(11);
         private final float[] x, y, speed, size, phase;
@@ -260,9 +259,9 @@ final class Fx {
                         y[i] = random.nextFloat();
                     }
                 } else {
-                    y[i] -= speed[i] * dt / Math.max(height, 1);
-                    if (y[i] < -0.12f) {
-                        y[i] = 1.12f;
+                    y[i] += Decor.drift() * speed[i] * dt / Math.max(height, 1);
+                    if (y[i] < -0.12f || y[i] > 1.12f) {
+                        y[i] = y[i] < 0 ? 1.12f : -0.12f;
                         x[i] = random.nextFloat();
                     }
                 }
@@ -270,40 +269,18 @@ final class Fx {
         }
 
         void paint(Graphics2D g, int w, int h, float strength) {
-            if (!enabled) return;
+            if (!enabled || !Decor.hasParticles()) return;
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             for (int i = 0; i < x.length; i++) {
                 float px = x[i] * w + (float) Math.sin(time * 0.8f + phase[i]) * 7;
                 float py = y[i] * h;
-                float s = size[i];
                 float twinkle = 0.7f + 0.3f * (float) Math.sin(time * 1.7f + phase[i] * 2);
                 Color c = alpha(particleColor(i), strength * twinkle);
                 float turn = phase[i] + time * (i % 2 == 0 ? 0.9f : -0.9f);
-                switch (i % 5) {
-                    case 0:
-                        Gears.gear(g2, px, py, s + 3.5f, 8, turn, c);
-                        break;
-                    case 1:                                          // steam: swells and thins as it climbs
-                        float climb = Math.max(0, Math.min(1, 1 - y[i]));
-                        float puff = s * (1.3f + 1.6f * climb);
-                        g2.setColor(alpha(Theme.isDark() ? Color.WHITE : Theme.NAVY, strength * (0.20f - 0.13f * climb)));
-                        Path2D cloud = new Path2D.Float(Path2D.WIND_NON_ZERO);    // one shape, so no dark overlaps
-                        cloud.append(new Ellipse2D.Float(px - puff, py - puff * 0.55f, 1.2f * puff, 1.2f * puff), false);
-                        cloud.append(new Ellipse2D.Float(px - puff * 0.45f, py - puff, 1.4f * puff, 1.4f * puff), false);
-                        cloud.append(new Ellipse2D.Float(px + puff * 0.25f, py - puff * 0.45f, 1.1f * puff, 1.1f * puff), false);
-                        g2.fill(cloud);
-                        break;
-                    case 2:
-                        Gears.nut(g2, px, py, s + 1, turn * 0.6f, c);
-                        break;
-                    case 3:
-                        Gears.rivet(g2, px, py, s * 0.55f, c);
-                        break;
-                    default:
-                        Gears.gear(g2, px, py, s + 1.5f, 6, -turn, c);
-                }
+                float climb = Math.max(0, Math.min(1, 1 - y[i]));
+                Decor.particle(g2, i, px, py, size[i], turn, climb, c, strength);
             }
             g2.dispose();
         }
@@ -415,9 +392,9 @@ final class Fx {
                 float s = size[i];
                 float spin = age * (i % 2 == 0 ? 7 : -7) + i;
                 if (i % 3 == 0) {
-                    Gears.gear(g2, x[i], y[i], s * 0.95f, 7, spin, g2.getColor());
+                    Decor.token(g2, x[i], y[i], s * 0.95f, spin, g2.getColor());
                 } else if (i % 3 == 1) {
-                    Gears.nut(g2, x[i], y[i], s * 0.8f, spin, g2.getColor());
+                    Decor.bit(g2, x[i], y[i], s * 0.8f, spin, g2.getColor());
                 } else {
                     g2.fill(new Ellipse2D.Float(x[i], y[i], s * 0.8f, s * 0.8f));
                 }

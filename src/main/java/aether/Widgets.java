@@ -113,8 +113,33 @@ public final class Widgets {
 
     /** The banner with tag, serif title and subtitle - the top of every page. */
     public static void header(JPanel col, String tag, String title, String subtitle) {
-        col.add(new Fancy.Hero(left(tag(tag)), left(title(title)), left(label(subtitle, 14f, Font.PLAIN, Theme.mix(Theme.MUTED, Theme.TEXT, 0.55)))));
+        col.add(new Fancy.Hero(left(tag(tag)), left(title(title)), left(label(subtitle, 14f, Font.PLAIN, Theme.live(() -> Theme.mix(Theme.MUTED, Theme.TEXT, 0.55))))));
         col.add(vgap(24));
+    }
+
+    /**
+     * For controls that paint themselves: true while {@code c} has the focus because the keyboard moved it there, which
+     * is when it should show a ring (not merely because the window opened or it was clicked).
+     */
+    static java.util.function.BooleanSupplier keyboardFocus(javax.swing.JComponent c) {
+        boolean[] on = {false};
+        c.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override
+            public void keyReleased(java.awt.event.KeyEvent e) {     // the Tab that brought the focus ends here
+                if (e.getKeyCode() == java.awt.event.KeyEvent.VK_TAB) {
+                    on[0] = true;
+                    c.repaint();
+                }
+            }
+        });
+        c.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override
+            public void focusLost(java.awt.event.FocusEvent e) {
+                on[0] = false;
+                c.repaint();
+            }
+        });
+        return () -> on[0];
     }
 
     static Graphics2D smooth(Graphics g) {
@@ -151,8 +176,8 @@ public final class Widgets {
             setRolloverEnabled(true);
             Color fg = kind == Kind.PRIMARY ? Theme.INK : kind == Kind.DANGER ? Theme.DANGER_FG : kind == Kind.GHOST ? Theme.MUTED : Theme.TEXT;
             String margin = kind == Kind.GHOST ? "5,12,5,12" : "8,18,8,18";
-            putClientProperty("FlatLaf.style", "foreground:" + Theme.hex(fg) + ";disabledText:" + Theme.hex(Theme.DIM)
-                    + ";focusWidth:0;margin:" + margin + (kind == Kind.PRIMARY ? ";font:bold" : ""));
+            Theme.onChange(this, () -> putClientProperty("FlatLaf.style", "foreground:" + Theme.hex(fg) + ";disabledText:"
+                    + Theme.hex(Theme.DIM) + ";focusWidth:0;margin:" + margin + (kind == Kind.PRIMARY ? ";font:bold" : "")));
             getModel().addChangeListener(e -> hover.to(getModel().isRollover() && isEnabled() ? 1 : 0));
             addMouseListener(new MouseAdapter() {
                 @Override
@@ -178,7 +203,7 @@ public final class Widgets {
                 fill = Theme.SURFACE2;
                 line = Theme.LINE;
             } else if (kind == Kind.PRIMARY) {
-                fill = Theme.mix(Theme.ACCENT, new Color(0xE3F98F), t);
+                fill = Theme.mix(Theme.ACCENT, Theme.accentHover(), t);
                 line = Theme.mix(Theme.ACCENT, Theme.INK, Theme.isDark() ? 0.0 : 0.28);
             } else if (kind == Kind.DANGER) {
                 fill = Theme.mix(Theme.DANGER_BG, Theme.DANGER_HOVER, t);

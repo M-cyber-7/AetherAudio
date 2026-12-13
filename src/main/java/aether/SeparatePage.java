@@ -114,6 +114,7 @@ public final class SeparatePage extends JPanel {
     private List<Item> runItems = new ArrayList<>();
     private boolean cancelled;
     private Consumer<Outcome> whenDone;          // set while a playlist is driving the run
+    private int sample;                          // the run is a test on this many seconds (0 = whole files)
 
     /** How a run started by {@link #separateNow} ended. */
     static final class Outcome {
@@ -261,7 +262,7 @@ public final class SeparatePage extends JPanel {
         row.setOpaque(false);
         modelBox.setRenderer(new ModelRenderer());
         modelBox.setPreferredSize(new Dimension(330, 46));
-        modelBox.putClientProperty("FlatLaf.style", "arc:18;borderColor:" + Theme.hex(Theme.BORDER) + ";padding:4,10,4,6");
+        Theme.onChange(modelBox, () -> modelBox.putClientProperty("FlatLaf.style", "arc:18;borderColor:" + Theme.hex(Theme.BORDER) + ";padding:4,10,4,6"));
         modelBox.addActionListener(e -> {
             if (updatingModels) return;
             Model m = (Model) modelBox.getSelectedItem();
@@ -292,6 +293,19 @@ public final class SeparatePage extends JPanel {
 
     private JComponent buildOutputRows() {
         JPanel col = Widgets.column();
+        // how much of each file: all of it, or a short piece to try a model on first
+        JPanel rs = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        rs.setOpaque(false);
+        rs.add(new Widgets.Segmented(new String[][]{{"0", "Whole file"}, {"15", "Test 15 s"}, {"30", "30 s"}, {"60", "1 min"}},
+                app.settings.get("sample", "0"), v -> {
+            app.settings.set("sample", v);
+            refreshControls();
+        }));
+        rs.add(Widgets.muted("   Try a model on a short piece before doing the whole file"));
+        rs.setAlignmentX(0f);
+        col.add(rs);
+        col.add(Widgets.vgap(12));
+
         JPanel rq = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         rq.setOpaque(false);
         qualitySeg = new Widgets.Segmented(new String[][]{{"fast", "Fast"}, {"balanced", "Balanced"}, {"best", "Best"}},
@@ -300,6 +314,15 @@ public final class SeparatePage extends JPanel {
         rq.add(Widgets.muted("   Speed against quality - Best is slowest and uses the most memory"));
         rq.setAlignmentX(0f);
         col.add(rq);
+        col.add(Widgets.vgap(12));
+
+        JPanel ro = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        ro.setOpaque(false);
+        ro.add(new Widgets.Segmented(new String[][]{{"auto", "Auto"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"max", "Max"}},
+                app.settings.get("overlap", "auto"), v -> app.settings.set("overlap", v)));
+        ro.add(Widgets.muted("   Overlap: more is smoother where pieces join, and slower"));
+        ro.setAlignmentX(0f);
+        col.add(ro);
         col.add(Widgets.vgap(12));
         JPanel r1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         r1.setOpaque(false);
@@ -666,9 +689,12 @@ public final class SeparatePage extends JPanel {
         boolean anyVideo = items.stream().anyMatch(i -> i.video);
         boolean anyAudio = items.stream().anyMatch(i -> !i.video);
         String vo = videoOutput();
-        boolean makesVideo = anyVideo && !vo.equals("audio");
-        boolean needAudio = anyAudio || !anyVideo || !vo.equals("video");
-        videoSection.setVisible(anyVideo);
+        boolean test = sampleSeconds() > 0;                 // a test gives audio files only
+        boolean makesVideo = anyVideo && !vo.equals("audio") && !test;
+        boolean needAudio = anyAudio || !anyVideo || !vo.equals("video") || test;
+        String go = !test ? "Start separation" : sampleSeconds() >= 60 ? "Test 1 minute" : "Test " + sampleSeconds() + " s";
+        if (!processing && !startBtn.getText().equals(go)) startBtn.setText(go);
+        videoSection.setVisible(anyVideo && !test);
         videoTracks.setVisible(makesVideo);
         videoHint.setText(vo.equals("audio") ? "Only the sound is saved; no video is written."
                 : vo.equals("video") ? "A copy of the video with the new sound. The picture is not re-encoded."
@@ -748,12 +774,22 @@ public final class SeparatePage extends JPanel {
         return processing;
     }
 
+    /** Seconds to test on, or 0 for whole files. */
+    private int sampleSeconds() {
+        try {
+            return Integer.parseInt(app.settings.get("sample", "0"));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     private void start(List<Item> chosen, boolean keepResults) {
         Model model = app.selectedModel();
         if (processing || model == null) return;
         runItems = chosen;
         if (runItems.isEmpty()) return;
         String vo = videoOutput();
+        sample = whenDone == null ? sampleSeconds() : 0;    // files separated after downloading are always done whole
         List<Map<String, Object>> jobs = new ArrayList<>();
         for (Item it : runItems) {
             Map<String, Object> j = new LinkedHashMap<>();
@@ -762,12 +798,15 @@ public final class SeparatePage extends JPanel {
             j.put("stems", chosenStems());
             j.put("mode", app.settings.get("mode", "separate"));
             j.put("videoStems", ticked(videoState));
-            j.put("writeVideo", it.video && !vo.equals("audio"));
-            j.put("writeAudio", !it.video || !vo.equals("video"));
+            j.put("writeVideo", it.video && !vo.equals("audio") && sample == 0);
+            j.put("writeAudio", !it.video || !vo.equals("video") || sample > 0);
             j.put("outDir", app.settings.dir("outputDir").toString());
             j.put("format", app.settings.get("format", "wav"));
             j.put("device", app.settings.get("device", "auto"));
             j.put("quality", app.settings.get("quality", "balanced"));
+            j.put("overlap", app.settings.get("overlap", "auto"));
+            j.put("smartVram", !"off".equals(app.settings.get("vram", "on")));
+            j.put("sample", sample);
             j.put("tempDir", Dirs.temp().toString());
             jobs.add(j);
             it.status = "Waiting";
@@ -836,7 +875,7 @@ public final class SeparatePage extends JPanel {
                 app.log("Processing " + (it == null ? "" : it.file.getName()));
                 break;
             case "job_done":
-                if (it != null) it.status = "Done";
+                if (it != null) it.status = sample > 0 ? "Tested" : "Done";
                 for (Object o : Json.list(ev.get("outputs"))) {
                     Map<String, Object> out = Json.obj(o);
                     results.add(new String[]{Json.str(out.get("label"), ""), Json.str(out.get("path"), "")});
@@ -869,7 +908,7 @@ public final class SeparatePage extends JPanel {
             if (it.status.equals("Processing...") || it.status.equals("Waiting")) it.status = cancelled ? "Cancelled" : "Failed";
         }
         queueModel.fireTableDataChanged();
-        long done = runItems.stream().filter(i -> i.status.equals("Done")).count();
+        long done = runItems.stream().filter(i -> i.status.equals("Done") || i.status.equals("Tested")).count();
         long failed = runItems.stream().filter(i -> i.status.equals("Failed")).count();
         if (wasProcessing) {
             if (cancelled) {
@@ -955,7 +994,7 @@ public final class SeparatePage extends JPanel {
             super.getTableCellRendererComponent(t, v, sel, false, r, c);
             String s = String.valueOf(v);
             Color col = Theme.MUTED;
-            if (s.equals("Done")) col = Theme.GOOD;
+            if (s.equals("Done") || s.equals("Tested")) col = Theme.GOOD;
             else if (s.equals("Failed")) col = Theme.BAD;
             else if (s.startsWith("Processing")) col = Theme.ACCENT_INK;
             else if (s.equals("Cancelled")) col = Theme.WARN;
@@ -1033,7 +1072,7 @@ public final class SeparatePage extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             field.paint(g2, getWidth(), getHeight(), highlight ? 0.95f : 0.55f);
             float gw = highlight ? 108 : 90, gh = highlight ? 44 : 38;
-            Gears.train(g2, getWidth() / 2f - gw / 2, 38 - gh / 2, gw, gh, 3, highlight ? time * 1.6f : time, 1f);
+            Decor.crest(g2, getWidth() / 2f, 38, gw, gh, highlight ? time * 1.6f : time, 1f);
             Fancy.dashed(g2, getWidth(), getHeight(), highlight, time);
             g2.dispose();
         }

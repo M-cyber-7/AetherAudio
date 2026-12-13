@@ -43,7 +43,7 @@ final class Dialogs {
 
     /** What to do with a playlist. */
     static final class Choice {
-        static final String EACH = "each", ALL = "all", ONLY = "only", SINGLE = "single";
+        static final String EACH = "each", NOW = "now", ALL = "all", ONLY = "only", SINGLE = "single";
         final String mode;
         final List<Entry> entries;
 
@@ -230,9 +230,10 @@ final class Dialogs {
         body.add(Widgets.vgap(6));
         String[][] options = {
                 {Choice.EACH, "One at a time: download a video, separate it, then download the next"},
+                {Choice.NOW, "Side by side: keep downloading while finished videos are separated"},
                 {Choice.ALL, "Download everything first, then separate them one by one"},
                 {Choice.ONLY, "Only download (separate later)"}};
-        String saved = app.settings.get("playlistMode", Choice.EACH);
+        String saved = app.settings.get("dlThen", Choice.ONLY);
         ButtonGroup group = new ButtonGroup();
         List<JRadioButton> radios = new ArrayList<>();
         for (String[] o : options) {
@@ -273,7 +274,7 @@ final class Dialogs {
             for (int i = 0; i < take.length; i++) if (take[i]) chosen.add(entries.get(i));
             String mode = Choice.ONLY;
             for (JRadioButton r : radios) if (r.isSelected()) mode = r.getName();
-            if (blocker == null) app.settings.set("playlistMode", mode);
+            if (blocker == null) app.settings.set("dlThen", mode);
             result[0] = new Choice(mode, chosen);
             d.dispose();
         });

@@ -15,13 +15,17 @@ public final class Main {
         }
         try {
             Dirs.init();
+            if (Tray.wakeRunning()) return;      // already running in the tray: show that one
             Scaling.prepare();   // must happen before any AWT class is used
         } catch (Throwable ignored) {
         }
         SwingUtilities.invokeLater(() -> {
             try {
                 if (Scaling.verifyAndRestart()) return;
-                Theme.install("dark".equals(new Settings().get("theme", "light")));
+                Settings saved = new Settings();
+                Theme.use(saved.get("palette", "pond"));
+                Decor.use(saved.get("decor", "steampunk"));
+                Theme.install("dark".equals(saved.get("theme", "light")));
                 new App().show();
             } catch (Throwable t) {
                 t.printStackTrace();

@@ -32,15 +32,33 @@ This works well only when both people have the very same video file, and the fli
 | **Player** | Plays music and video (playlist, shuffle, repeat, full screen, keyboard shortcuts). A small player in the sidebar keeps playing while you use other tabs. |
 | **Models** | Add models by drag and drop, see which stems each one gives, remove the ones you do not need, and find more on Hugging Face. |
 | **Download** | Paste a video or playlist link (anything [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports), save the audio or video, and separate it straight away. Optional routes through a proxy or a [cobalt](https://github.com/imputnet/cobalt) server you choose. |
+| **Microphone** | See your microphone's level; set sensitivity, noise gate and noise cancellation; hear yourself or send the result to another program. |
+| **Voice changer** | Talk as a child, a deep voice, a robot, an alien and more, live. |
+| **Sound output** | Ten-band equalizer, balance and mono for the app's player, or for all the computer's sound through a virtual audio cable. |
+| **Appearance** | Light or dark mode, six colour themes, the decoration style, animations and the interface size. |
+| **Settings** | Python and FFmpeg (with automatic install), folders, output format, start with the computer and what the close button does. |
 | **Guide** | Explains everything inside the app, including the setup steps for your system. |
 
-Light and dark theme, a clockwork look with gears (animations can be switched off), and sizes that adapt to 1080p, 2K and 4K screens.
+Six colour themes, each with a light and a dark mode, a clockwork look with gears (animations can be switched off), and sizes that adapt to 1080p, 2K and 4K screens.
 
 | Editor with Flip | Models |
 |---|---|
-| ![Editor](docs/screenshots/editor.png) | ![Models](docs/screenshots/models.png) |
+| ![The Editor tab](docs/screenshots/editor.png) | ![The Models tab](docs/screenshots/models.png) |
+| **Download, then separate** | **Appearance** |
+| ![The Download tab](docs/screenshots/download.png) | ![The Appearance tab](docs/screenshots/appearance.png) |
+| **Microphone** | **Voice changer** |
+| ![The Microphone tab](docs/screenshots/microphone.png) | ![The Voice changer tab](docs/screenshots/voice.png) |
+| **Sound output, light mode** | **The Ember theme** |
+| ![The Sound output tab in light mode](docs/screenshots/output-light.png) | ![The Separate tab in the Ember theme](docs/screenshots/theme-ember.png) |
 
-Your files stay on your computer. The Download tab uses the internet to fetch the link you give it. The first use of an
+### Keeps working in the background
+
+In **Settings**, set the close button to **Hides to tray**. Closing the window then takes it off the taskbar while
+separating, downloading, playing and the live sound carry on. An icon by the clock brings the window back, and its
+menu can switch the microphone or the sound output off, or quit. Starting the app again also brings it back. On
+desktops without a system tray (some Linux ones) the window is minimized instead.
+
+Your files stay on your computer. The microphone is only opened when you press its Start button, and nothing is recorded. The Download tab uses the internet to fetch the link you give it. The first use of an
 MDX-Net (`.onnx`) or VR (`.pth`) model also downloads a small list of model settings from GitHub.
 
 ## Getting started
@@ -136,6 +154,9 @@ folder each time it changes.
 | `SeparatePage`, `EditorPage`, `PlayerPage`, `ModelsPage`, `DownloadPage`, `SettingsPage`, `GuidePage` | One class per tab. |
 | `MiniPlayer` | The small player in the sidebar and the picture's flight between it and the Player tab. |
 | `Playback` | Media playback: FFmpeg decodes, raw sound goes to the sound card, frames are timed by the sound. |
+| `LiveAudio`, `Dsp` | Live sound: the devices and the running streams; noise cancellation, voice effects and the equalizer. |
+| `LivePage`, `MicPage`, `VoicePage`, `OutputPage` | The three live sound tabs and what they share. |
+| `Backdrop` | The soft colour and particles behind the pages. |
 | `Engine` | Finds Python, runs the engine, turns its output into events. |
 | `Installer` | "Install automatically": finds what is missing, plans the commands and runs them. |
 | `Settings`, `Dirs` | Saved settings (`settings.properties`) and where files are kept. |
@@ -143,8 +164,14 @@ folder each time it changes.
 | `Pickers`, `WinPicker` | Choosing files and folders in each system's own window. |
 | `DropSupport` | Drag and drop of files from Windows, macOS and Linux file managers. |
 | `Dialogs` | The app's own pop-up windows (playlist choice, third-party warning, ...). |
-| `Theme`, `Widgets`, `Responsive` | Colours, fonts, rounded controls, and the one/two-column page layout. |
-| `Fx`, `Fancy`, `Gears`, `Logo` | Animations, page banners, the gears and the logo - all drawn in code. |
+| `Theme`, `Widgets`, `Responsive` | Colour themes, fonts, rounded controls, and the one/two-column page layout. |
+| `AppearancePage`, `ModeToggle` | The Appearance tab and the light / dark switch. |
+| `Tray` | The system tray icon the app lives in while its window is hidden. |
+| `Wave` | Spreads a new theme, mode or size over the open window from where you clicked. |
+| `Decor`, `Gears` | The decoration styles (steampunk, waves, cyberpunk, space, minimal). |
+| `Splash`, `Teardown` | The opening page and the closing animation. |
+| `AutoStart` | "Start with the computer" on Windows, macOS and Linux. |
+| `Fx`, `Fancy`, `Logo` | Animations, page banners and the logo - all drawn in code. |
 | `Scaling` | Interface size on 2K/4K screens, changed live on Windows. |
 
 ### Data folders

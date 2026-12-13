@@ -44,7 +44,7 @@ import java.util.Map;
 
 /** The main window plus the services every page shares (settings, engine, models, log, toast). */
 public final class App {
-    public static final String VERSION = "1.2";
+    public static final String VERSION = "2.0";
 
     public final Settings settings = new Settings();
     public final Engine engine;
@@ -63,10 +63,13 @@ public final class App {
 
     private final CardLayout cards = new CardLayout();
     private final Fancy.Stage content = new Fancy.Stage(cards);
+    LiveAudio live;                                     // microphone, voice and output sound
+    private Tray tray;                                  // the app running with its window put away
+    private final LiveLine liveLine = new LiveLine();
     private NavList navList;
     private JPanel sidebar;
     private MiniPlayer mini;
-    private javax.swing.JButton modeButton;
+    private ModeToggle modeToggle;
     private final List<JComponent> navGaps = new ArrayList<>();
     private final Map<String, NavButton> nav = new LinkedHashMap<>();
     private StatusPill pill;
@@ -78,60 +81,66 @@ public final class App {
     public PlayerPage player;
     public ModelsPage modelsPage;
     public DownloadPage download;
+    public AppearancePage appearance;
     public SettingsPage settingsPage;
     public GuidePage guide;
 
-    private boolean adopted;      // true when this window replaces another one (theme switch)
 
     public App() {
-        this(null);
-    }
-
-    /** Builds a window; with {@code prev} it takes over the engine, models and log of the window it replaces. */
-    private App(App prev) {
         JFrame.setDefaultLookAndFeelDecorated(true);     // FlatLaf draws a custom title bar on every OS
         frame = new JFrame("Aether Audio");
         engine = new Engine(settings, this::log);
-        if (prev != null) {
-            engine.adopt(prev.engine);
-            models = new ArrayList<>(prev.models);
-            selected = prev.selected;
-            setup = prev.setup;
-            pythonFound = prev.pythonFound;
-            checking = false;
-            synchronized (prev.logLines) {
-                logLines.addAll(prev.logLines);
-            }
-            adopted = true;
-        }
     }
 
-    /** Switches between the light and dark theme by rebuilding the window. Returns false when it cannot right now. */
-    public boolean switchTheme(boolean toDark) {
-        if (toDark == Theme.isDark()) return true;
-        if (isBusy()) {
-            toast("Wait until the current job has finished, then switch the theme.", Toast.WARN);
-            return false;
-        }
+    /**
+     * Changes the colour theme and / or the light and dark mode of the open window. Nothing is closed or reloaded;
+     * the new look spreads from {@code from} (see {@link Wave#origin}).
+     */
+    void switchLook(String look, boolean toDark, java.awt.Point from) {
+        if (toDark == Theme.isDark() && look.equals(Theme.lookId())) return;
         settings.set("theme", toDark ? "dark" : "light");
-        final java.awt.Rectangle bounds = frame.getBounds();
-        final int state = frame.getExtendedState();
-        final String page = currentPage;
-        final JFrame old = frame;
-        PlayerPage.State playing = player.snapshot();
-        player.dispose();                                  // stops the sound of the window being replaced
-        Theme.install(toDark);
-        App fresh = new App(this);
-        fresh.show();
-        if ((state & JFrame.MAXIMIZED_BOTH) != 0) fresh.frame.setExtendedState(state);
-        else fresh.frame.setBounds(bounds);
-        fresh.showPage(page);
-        fresh.player.restore(playing);                     // after showing the page, so that nothing flies about
-        SwingUtilities.invokeLater(() -> {
-            old.setVisible(false);
-            old.dispose();
+        settings.set("palette", look);
+        Wave.reveal(frame, from, () -> {
+            Theme.use(look);
+            Theme.install(toDark);
+            showNewColors();
+            setIcons();                                  // the logo wears the theme's colours
+            return true;
         });
-        return true;
+    }
+
+    // the pages not on screen are brought up to date after the wave, so that the change itself is quick
+    private final java.util.Set<java.awt.Component> stale = new java.util.LinkedHashSet<>();
+    private javax.swing.Timer catchUp;
+
+    /** Changes what decorates the app (gears, waves, ...), spreading from {@code from}. */
+    void switchDecor(String style, java.awt.Point from) {
+        if (style.equals(Decor.id())) return;
+        settings.set("decor", style);
+        Wave.reveal(frame, from, () -> {
+            Decor.use(style);
+            showNewColors();                               // banners keep a picture that has to be drawn again
+            return true;
+        });
+    }
+
+    private void showNewColors() {
+        stale.clear();
+        for (java.awt.Component page : content.getComponents()) if (!page.isVisible()) stale.add(page);
+        for (java.awt.Window w : java.awt.Window.getWindows()) {
+            if (w.isDisplayable()) Theme.refresh(w, stale);
+        }
+        if (catchUp != null) catchUp.stop();
+        catchUp = new javax.swing.Timer(40, e -> {
+            if (stale.isEmpty()) ((javax.swing.Timer) e.getSource()).stop();
+            else freshen(stale.iterator().next());           // one at a time, so the window stays responsive
+        });
+        catchUp.setInitialDelay(700);
+        catchUp.start();
+    }
+
+    private void freshen(java.awt.Component page) {
+        if (stale.remove(page)) Theme.refresh(page, java.util.Set.of());
     }
 
     /** True while a separation, export or download is running. */
@@ -139,10 +148,8 @@ public final class App {
         return separate.isBusy() || editor.isBusy() || download.isBusy();
     }
 
-    // ================================================================== startup
-    public void show() {
-        Fx.setEnabled(!"off".equals(settings.get("animations", "on")));
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+    /** The window and taskbar icons, in the colours of the theme in use. */
+    private void setIcons() {
         frame.setIconImages(icons());
         try {
             if (Taskbar.isTaskbarSupported() && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_IMAGE)) {
@@ -150,11 +157,34 @@ public final class App {
             }
         } catch (RuntimeException ignored) {
         }
+    }
 
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(Theme.BG);
-        root.add(buildSidebar(), BorderLayout.WEST);
+    private final Map<String, java.awt.Component> pages = new LinkedHashMap<>();
 
+    private void addPage(JComponent page, String key) {
+        pages.put(key, page);
+        content.add(page, key);
+    }
+
+    // ================================================================== startup
+    public void show() {
+        Fx.setEnabled(!"off".equals(settings.get("animations", "on")));
+        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosing(java.awt.event.WindowEvent e) {
+                close();
+            }
+        });
+        setIcons();
+
+        JComponent side = buildSidebar();
+        JPanel root = new Backdrop(side);                   // the washes of colour behind everything
+        root.add(side, BorderLayout.WEST);
+
+        tray = new Tray(this);
+        live = new LiveAudio(settings);                    // opens no device until a Start button is pressed
+        live.changed = () -> SwingUtilities.invokeLater(this::liveChanged);
         separate = new SeparatePage(this);
         editor = new EditorPage(this);
         player = new PlayerPage(this);
@@ -163,15 +193,20 @@ public final class App {
         sidebar.add(Box.createRigidArea(new Dimension(0, 8)), sidebar.getComponentCount() - 1);
         modelsPage = new ModelsPage(this);
         download = new DownloadPage(this);
+        appearance = new AppearancePage(this);
         settingsPage = new SettingsPage(this);
         guide = new GuidePage(this);
-        content.add(separate, "separate");
-        content.add(editor, "editor");
-        content.add(player, "player");
-        content.add(modelsPage, "models");
-        content.add(download, "download");
-        content.add(settingsPage, "settings");
-        content.add(guide, "guide");
+        addPage(separate, "separate");
+        addPage(editor, "editor");
+        addPage(player, "player");
+        addPage(modelsPage, "models");
+        addPage(download, "download");
+        addPage(appearance, "appearance");
+        addPage(settingsPage, "settings");
+        addPage(guide, "guide");
+        addPage(new MicPage(this), "mic");
+        addPage(new VoicePage(this), "voice");
+        addPage(new OutputPage(this), "output");
         root.add(content, BorderLayout.CENTER);
         frame.setContentPane(root);
 
@@ -214,18 +249,85 @@ public final class App {
         });
 
         showPage("separate");
+        if (Fx.enabled()) Splash.show(frame);
         frame.setVisible(true);
         // only after the window exists: FlatLaf's title bar (Linux) fails with a NullPointerException before that
         frame.getRootPane().putClientProperty("JRootPane.titleBarBackground", Theme.BG);
         frame.getRootPane().putClientProperty("JRootPane.titleBarForeground", Theme.TEXT);
         frame.getRootPane().putClientProperty("JRootPane.titleBarShowIcon", true);
         Scaling.watch(frame);
-        if (adopted) {
-            fireSetup();
-        } else {
-            log("Aether Audio " + VERSION + " started (Java " + System.getProperty("java.version") + ", "
-                    + System.getProperty("os.name") + ", interface " + Math.round(Scaling.current() * 100) + "%)");
-            startBackgroundSetup();
+        log("Aether Audio " + VERSION + " started (Java " + System.getProperty("java.version") + ", "
+                + System.getProperty("os.name") + ", interface " + Math.round(Scaling.current() * 100) + "%)");
+        startBackgroundSetup();
+        keepStartupEntry();
+    }
+
+    /** "Start with the computer" names the file the app runs from: rewrite it if the app has been moved since. */
+    private void keepStartupEntry() {
+        if (!"on".equals(settings.get("autoStart", "off")) || AutoStart.command() == null) return;
+        String now = AutoStart.commandLine(AutoStart.command());
+        if (now.equals(settings.get("autoStartCommand", ""))) return;
+        Thread t = new Thread(() -> {
+            try {
+                if (!AutoStart.isOn()) return;                   // switched off outside the app: leave it off
+                AutoStart.set(true);
+                settings.set("autoStartCommand", now);
+            } catch (IOException e) {
+                log("Start with the computer: " + e.getMessage());
+            }
+        }, "aether-startup-entry");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** The microphone or the sound routing was switched on or off: the sidebar shows a dot beside what is live. */
+    void liveChanged() {
+        sidebar.repaint();
+        tray.refresh();
+    }
+
+    /** From the tray menu. */
+    boolean canPlay() {
+        return player.hasTracks();
+    }
+
+    void playPause() {
+        player.toggle();
+    }
+
+    private boolean closing;
+
+    /**
+     * The window's close button: go on in the background, or stop, as chosen in Settings. Where there is no system
+     * tray the window is minimized instead, and closing it again from the taskbar stops.
+     */
+    private void close() {
+        if (!closing && "minimize".equals(settings.get("onClose", "quit")) && frame.isShowing()) {
+            if (tray.hide()) return;
+            if ((frame.getExtendedState() & JFrame.ICONIFIED) == 0) {
+                frame.setExtendedState(frame.getExtendedState() | JFrame.ICONIFIED);   // keeps "maximized" for later
+                return;
+            }
+        }
+        quit();
+    }
+
+    /** Tear the window down, then stop. Asking again skips the show. */
+    void quit() {
+        tray.remove();
+        if (closing || !Fx.enabled() || !frame.isShowing() || (frame.getExtendedState() & JFrame.ICONIFIED) != 0) {
+            System.exit(0);
+        }
+        closing = true;
+        live.stopAll();
+        javax.swing.Timer atLatest = new javax.swing.Timer(3000, e -> System.exit(0));   // whatever happens
+        atLatest.start();
+        try {
+            if (player.isPlaying()) player.toggle();
+            Teardown.run(frame, () -> System.exit(0));
+        } catch (RuntimeException e) {
+            log("Closing animation: " + e);
+            System.exit(0);
         }
     }
 
@@ -394,6 +496,7 @@ public final class App {
         boolean moved = !key.equals(currentPage);
         boolean opening = key.equals("player"), leaving = currentPage.equals("player");
         currentPage = key;
+        freshen(pages.get(key));                              // in case the theme changed since it was last shown
         cards.show(content, key);
         navList.select(nav.get(key));
         mini.setOpen(opening);
@@ -478,7 +581,12 @@ public final class App {
         side.add(Box.createRigidArea(new Dimension(0, 18)));
 
         navList = new NavList();
-        for (String[] n : new String[][]{{"separate", "Separate"}, {"editor", "Editor"}, {"models", "Models"}, {"download", "Download"}, {"settings", "Settings"}, {"guide", "Guide"}}) {
+        for (String[] n : new String[][]{{"separate", "Separate"}, {"editor", "Editor"}, {"models", "Models"}, {"download", "Download"}, {"appearance", "Appearance"}, {"settings", "Settings"}, {"guide", "Guide"},
+                {"mic", "Microphone"}, {"voice", "Voice changer"}, {"output", "Sound output"}}) {
+            if (n[0].equals("mic")) {                             // the live sound tools sit under a line
+                liveLine.setAlignmentX(0f);
+                navList.add(liveLine);
+            }
             NavButton b = new NavButton(n[0], n[1]);
             b.addActionListener(e -> showPage(n[0]));
             b.setAlignmentX(0f);
@@ -491,13 +599,9 @@ public final class App {
         }
         side.add(navList);
         side.add(Box.createVerticalGlue());
-        javax.swing.JButton modeBtn = Widgets.button(Theme.isDark() ? "Switch to light mode" : "Switch to dark mode",
-                Widgets.Kind.GHOST, () -> switchTheme(!Theme.isDark()));
-        modeBtn.setAlignmentX(0f);
-        modeBtn.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
-        modeBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
-        side.add(modeBtn);
-        modeButton = modeBtn;
+        modeToggle = new ModeToggle(this, 200, 48);
+        modeToggle.setAlignmentX(0f);
+        side.add(modeToggle);
         side.add(Box.createRigidArea(new Dimension(0, 10)));
         pill = new StatusPill();
         pill.setAlignmentX(0f);
@@ -516,20 +620,39 @@ public final class App {
     /** On a short window the menu closes up, and the small player takes whatever height is left. */
     private void fitSidebar() {
         if (mini == null) return;
-        boolean tight = sidebar.getHeight() < 700;
+        int high = sidebar.getHeight();
+        boolean tight = high < 760;
         sidebar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Theme.LINE),
-                BorderFactory.createEmptyBorder(tight ? 12 : 24, 18, tight ? 8 : 20, 18)));
+                BorderFactory.createEmptyBorder(tight ? 10 : 24, 18, tight ? 8 : 20, 18)));
+        liveLine.height = tight ? 20 : 30;
+
+        // share the height between the menu rows, the mode switch and the small player
+        int fixed = sidebar.getInsets().top + sidebar.getInsets().bottom + liveLine.height;
+        for (java.awt.Component c : sidebar.getComponents()) {
+            if (c != mini && c != navList && c != modeToggle) fixed += c.getPreferredSize().height;
+        }
+        int rows = nav.size(), toggle = modeToggle.getPreferredSize().height;
+        int row = (high - fixed - toggle - 146) / rows;           // with a picture in the small player
+        boolean showToggle = true;
+        if (row < 34) {
+            row = (high - fixed - toggle - 96) / rows;            // the player in its small form
+            if (row < 30) {                                       // a very short window: the switch goes
+                showToggle = false;                               // (it is on the Appearance tab too)
+                row = (high - fixed - 96) / rows;
+            }
+        }
+        int gapSize = row >= 46 ? 6 : row >= 34 ? 2 : 0;
         for (NavButton b : nav.values()) {
-            b.height = tight ? 34 : 42;
+            b.height = Math.max(26, Math.min(42, row - gapSize));
             b.setMaximumSize(new Dimension(Integer.MAX_VALUE, b.height));
         }
         for (JComponent gap : navGaps) {
-            Dimension d = new Dimension(0, tight ? 2 : 6);
+            Dimension d = new Dimension(0, gapSize);
             gap.setPreferredSize(d);
             gap.setMinimumSize(d);
             gap.setMaximumSize(d);
         }
-        modeButton.setVisible(sidebar.getHeight() >= 560);     // the same switch is in Settings
+        modeToggle.setVisible(showToggle);
         navList.revalidate();
         int used = sidebar.getInsets().top + sidebar.getInsets().bottom;
         for (java.awt.Component c : sidebar.getComponents()) {
@@ -537,6 +660,39 @@ public final class App {
         }
         mini.setRoom(sidebar.getHeight() - used);
         sidebar.revalidate();
+    }
+
+    /** The line between the file tools and the live sound tools. */
+    private static final class LiveLine extends JComponent {
+        int height = 30;
+
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(200, height);
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, height);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Widgets.smooth(g);
+            g2.setFont(Theme.font(11f, Font.BOLD));
+            g2.setColor(Theme.DIM);
+            int middle = getHeight() / 2 + 1;
+            g2.drawString("LIVE", 16, middle + g2.getFontMetrics().getAscent() / 2 - 1);
+            g2.setColor(Theme.LINE);
+            int from = 16 + g2.getFontMetrics().stringWidth("LIVE") + 10;
+            g2.fillRect(from, middle, getWidth() - from, 1);
+            g2.dispose();
+        }
     }
 
     /** The menu; the lime highlight glides to the chosen entry. */
@@ -576,7 +732,7 @@ public final class App {
             int top = chosen.getY() + Math.round(offset.get());
             g2.fillRoundRect(0, top, getWidth(), chosen.getHeight(), 24, 24);
             // the cog rolls while the highlight travels
-            Gears.gear(g2, getWidth() - 22, top + chosen.getHeight() / 2f, 9, 8, (top) / 14f, Fx.alpha(Theme.INK, 0.55f));
+            Decor.token(g2, getWidth() - 22, top + chosen.getHeight() / 2f, 9, top / 14f, Fx.alpha(Theme.INK, 0.55f));
             g2.dispose();
         }
     }
@@ -622,6 +778,12 @@ public final class App {
             g2.setFont(getFont().deriveFont(on ? Font.BOLD : Font.PLAIN));
             int ty = (getHeight() + g2.getFontMetrics().getAscent() - g2.getFontMetrics().getDescent()) / 2;
             g2.drawString(getText(), 46 + nudge, ty);
+            boolean running = kind.equals("mic") ? live != null && live.mic.running()
+                    : kind.equals("output") && live != null && live.output.running();
+            if (running) {                                   // never leave the microphone on without saying so
+                g2.setColor(on ? Theme.INK : Theme.GOOD);
+                g2.fillOval(getWidth() - (on ? 36 : 18), getHeight() / 2 - 4, 8, 8);
+            }
             g2.dispose();
         }
     }
@@ -629,10 +791,10 @@ public final class App {
     /** Draws the menu icon {@code kind} in an {@code s}-pixel square at x, y, in the current colour. */
     private static void drawIcon(Graphics2D g, String kind, int x, int y, int s) {
         switch (kind) {
-            case "separate": {                       // two meshed cogs
+            case "separate": {                       // two meshed cogs, or whatever the decoration style turns
                 Color ink = g.getColor();
-                Gears.gear(g, x + 7f, y + 11f, 7.2f, 8, 0.2f, ink);
-                Gears.gear(g, x + 14.5f, y + 4.5f, 4.8f, 6, 0.1f, ink);
+                Decor.token(g, x + 7f, y + 11f, 7.2f, 0.2f, ink);
+                Decor.token(g, x + 14.5f, y + 4.5f, 4.8f, 0.1f, ink);
                 break;
             }
             case "editor": {                         // film frame
@@ -673,6 +835,21 @@ public final class App {
                 g.drawLine(x + 2, y + s - 1, x + s - 2, y + s - 1);
                 break;
             }
+            case "appearance": {                     // painter's palette
+                Path2D p = new Path2D.Double();
+                p.moveTo(x + 9, y + 1);
+                p.curveTo(x + 14, y + 1, x + 17, y + 4.5, x + 17, y + 8);
+                p.curveTo(x + 17, y + 12.5, x + 11, y + 10.5, x + 11, y + 13.5);
+                p.curveTo(x + 11, y + 15, x + 12.5, y + 17, x + 9, y + 17);
+                p.curveTo(x + 4.5, y + 17, x + 1, y + 13.5, x + 1, y + 9);
+                p.curveTo(x + 1, y + 4.5, x + 4.5, y + 1, x + 9, y + 1);
+                p.closePath();
+                g.draw(p);
+                g.fillOval(x + 4, y + 9, 3, 3);
+                g.fillOval(x + 5, y + 4, 3, 3);
+                g.fillOval(x + 11, y + 4, 3, 3);
+                break;
+            }
             case "settings": {                       // sliders
                 g.drawLine(x + 2, y + 4, x + s - 2, y + 4);
                 g.drawLine(x + 2, y + s / 2, x + s - 2, y + s / 2);
@@ -680,6 +857,27 @@ public final class App {
                 g.fillOval(x + 10, y + 1, 6, 6);
                 g.fillOval(x + 3, y + s / 2 - 3, 6, 6);
                 g.fillOval(x + 9, y + s - 7, 6, 6);
+                break;
+            }
+            case "mic": {
+                g.drawRoundRect(x + 6, y + 1, 6, 10, 6, 6);
+                g.drawArc(x + 3, y + 4, 12, 10, 180, 180);
+                g.drawLine(x + 9, y + 14, x + 9, y + 17);
+                g.drawLine(x + 5, y + 17, x + 13, y + 17);
+                break;
+            }
+            case "voice": {                          // a sound wave
+                int[] tall = {3, 9, 16, 7, 12, 4};
+                for (int i = 0; i < tall.length; i++) {
+                    int at = x + 1 + i * 3 + (i > 0 ? 1 : 0);
+                    g.drawLine(at, y + 9 - tall[i] / 2, at, y + 9 + tall[i] / 2);
+                }
+                break;
+            }
+            case "output": {                         // headphones
+                g.drawArc(x + 2, y + 2, 14, 15, 0, 180);
+                g.drawRoundRect(x + 1, y + 9, 4, 7, 3, 3);
+                g.drawRoundRect(x + 13, y + 9, 4, 7, 3, 3);
                 break;
             }
             default: {                               // guide: open book

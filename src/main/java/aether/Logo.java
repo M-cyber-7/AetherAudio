@@ -17,21 +17,18 @@ import java.util.List;
 
 /**
  * The app's face: a rounded tile fading from ink to blue, two white oval eyes and a lime tuft of hair.
- * Drawn as vectors, so it is sharp at every size. The colours are the same in the light and the dark theme.
+ * Drawn as vectors, so it is sharp at every size. It takes its colours from the colour theme (the same in light and
+ * dark mode).
  */
 final class Logo {
     private Logo() {}
 
-    private static final Color INK = new Color(0x0B0D12);
-    private static final Color NAVY = new Color(0x13296B);
-    private static final Color BLUE = new Color(0x4F7BEA);
-    private static final Color LIME = new Color(0xCEF058);
-
     private static List<BufferedImage> images;
+    private static String imagesFor;                 // the theme they were drawn in
 
     /** The window and taskbar icons. */
     static List<BufferedImage> images() {
-        if (images != null) return images;
+        if (images != null && Theme.lookId().equals(imagesFor)) return images;
         List<BufferedImage> list = new ArrayList<>();
         for (int s : new int[]{16, 24, 32, 48, 64, 128, 256}) {
             BufferedImage img = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
@@ -41,6 +38,7 @@ final class Logo {
             list.add(img);
         }
         images = list;
+        imagesFor = Theme.lookId();
         return list;
     }
 
@@ -68,7 +66,8 @@ final class Logo {
 
         Path2D tile = squircle();
         g.setPaint(new LinearGradientPaint(0, 0, 0, 100, new float[]{0f, 0.40f, 0.76f, 1f},
-                new Color[]{INK, new Color(0x0C1738), new Color(0x1E449F), BLUE}));
+                new Color[]{Theme.INK, Theme.mix(Theme.INK, Theme.NAVY, 0.6), Theme.mix(Theme.NAVY, Theme.ACCENT_HI, 0.75),
+                        Theme.mix(Theme.ACCENT_HI, Theme.BLUE, 0.65)}));
         g.fill(tile);
         // fill, not clip: clipping would leave jagged corners
         g.setPaint(new RadialGradientPaint(new Point2D.Float(50, 106), 56, new float[]{0f, 1f},
@@ -79,14 +78,14 @@ final class Logo {
         eye(g, 67);
 
         g.setPaint(new LinearGradientPaint(0, 4, 0, 45, new float[]{0f, 1f},
-                new Color[]{new Color(0xE6FA9E), LIME}));
+                new Color[]{Theme.mix(Theme.ACCENT, Color.WHITE, 0.45), Theme.ACCENT}));
         g.fill(hair());
         g.dispose();
     }
 
     private static void eye(Graphics2D g, float cx) {
         g.setPaint(new LinearGradientPaint(0, 48, 0, 82, new float[]{0f, 0.55f, 1f},
-                new Color[]{Color.WHITE, Color.WHITE, new Color(0xD2DCF2)}));
+                new Color[]{Color.WHITE, Color.WHITE, Theme.mix(Color.WHITE, Theme.BLUE, 0.3)}));
         g.fill(new Ellipse2D.Float(cx - 11.5f, 49, 23, 32));
     }
 

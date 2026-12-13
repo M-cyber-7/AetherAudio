@@ -343,6 +343,36 @@ QUALITY = {
 }
 
 
+# "Overlap": how much neighbouring pieces of the song overlap. "auto" leaves it to the quality setting.
+# Demucs and MDX take it as a share of a piece; MDX23C / RoFormer take the number of overlapping windows; VR has none.
+OVERLAP = {"low": (0.10, 2), "medium": (0.25, 4), "high": (0.50, 6), "max": (0.75, 8)}
+
+
+def settings_for(quality, overlap):
+    q = dict(QUALITY.get(quality, QUALITY["balanced"]))
+    if overlap in OVERLAP:
+        q["overlap"], q["windows"] = OVERLAP[overlap]
+        q["mdxOverlap"] = q["overlap"]
+    return q
+
+
+# Smart VRAM management works in levels: 0 = plenty of graphics memory, 1 = normal, 2 = low, 3 = very low.
+def memory_level(device):
+    if device != "cuda":
+        return 1
+    try:
+        import torch
+        free = torch.cuda.mem_get_info()[0] / 1024 ** 3
+    except Exception:  # noqa: BLE001
+        return 1
+    return 0 if free >= 8 else 1 if free >= 4 else 2 if free >= 2.5 else 3
+
+
+def out_of_memory(exc):
+    text = (str(exc) or exc.__class__.__name__).lower()
+    return "out of memory" in text or "outofmemory" in text or "failed to allocate memory" in text
+
+
 def resolve_device(pref):
     import torch
     if pref in ("auto", "cuda") and torch.cuda.is_available():
@@ -363,11 +393,12 @@ def free_memory():
 
 
 class DemucsRunner:
-    def __init__(self, model, device, quality):
+    def __init__(self, model, device, quality, level=1):
         import torch
         from demucs.apply import BagOfModels
         from demucs.states import load_model
         self.torch, self.device, self.quality = torch, torch.device(device), quality
+        self.level = level
         parts = [load_model(p) for p in model["bag"]]
         if len(parts) == 1 and not model.get("bagWeights") and not model.get("segment"):
             self.model = parts[0]
@@ -407,13 +438,18 @@ class DemucsRunner:
                     yield item
             return gen()
 
+        options = {}
+        # smaller pieces save memory; Hybrid Transformer models always work on their trained length, so not for those
+        parts = getattr(self.model, "models", [self.model])
+        if self.level >= 2 and not any(type(p).__name__ == "HTDemucs" for p in parts):
+            options["segment"] = 8 if self.level == 2 else 4
         original = dapply.tqdm
         dapply.tqdm = types.SimpleNamespace(tqdm=shim)
         try:
             with torch.no_grad():
                 out = dapply.apply_model(self.model, mix[None], shifts=shifts, split=True,
                                          overlap=self.quality["overlap"], progress=True,
-                                         device=self.device, num_workers=0)[0]
+                                         device=self.device, num_workers=0, **options)[0]
         finally:
             dapply.tqdm = original
         out = out * std + mean
@@ -428,11 +464,12 @@ class DemucsRunner:
 class UvrRunner:
     """Roformer / MDX23C (.ckpt + .yaml), MDX-Net (.onnx) and VR (.pth) through audio-separator."""
 
-    def __init__(self, model, device, quality, temp_dir):
+    def __init__(self, model, device, quality, temp_dir, level=1):
         import torch
         from audio_separator.separator import Separator
         self.torch, self.model = torch, model
-        self.use_half = bool(quality.get("half")) and device == "cuda" and model["kind"] == "mdxc"
+        # half precision needs far less graphics memory, so low memory turns it on for any quality
+        self.use_half = (bool(quality.get("half")) or level >= 2) and device == "cuda" and model["kind"] == "mdxc"
         sep = Separator(log_level=logging.WARNING, model_file_dir=str(Path(model["path"]).parent),
                         output_dir=str(temp_dir), output_format="WAV", normalization_threshold=0.99,
                         sample_rate=SAMPLE_RATE, use_soundfile=True)
@@ -448,14 +485,20 @@ class UvrRunner:
             data = sep.load_model_data_from_yaml(model["config"])
             arch = dict(sep.arch_specific_params["MDXC"])
             arch.update({"overlap": quality["windows"], "batch_size": 1, "process_all_stems": True})
+            if level >= 3:
+                arch.update({"segment_size": 128, "override_model_segment_size": True})
         elif kind == "mdx":
             from audio_separator.separator.architectures.mdx_separator import MDXSeparator as Cls
             data = sep.load_model_data_using_hash(model["path"])
             arch = dict(sep.arch_specific_params["MDX"])
+            arch["batch_size"] = 4 if level == 0 else 1          # several pieces at once when there is room
+            if "mdxOverlap" in quality:
+                arch["overlap"] = quality["mdxOverlap"]
         else:
             from audio_separator.separator.architectures.vr_separator import VRSeparator as Cls
             data = sep.load_model_data_using_hash(model["path"])
             arch = dict(sep.arch_specific_params["VR"])
+            arch["batch_size"] = 4 if level == 0 else 1
         common = {
             "logger": sep.logger, "log_level": logging.WARNING, "torch_device": sep.torch_device,
             "torch_device_cpu": sep.torch_device_cpu, "torch_device_mps": sep.torch_device_mps,
@@ -557,17 +600,47 @@ class Engine:
         self.key = None
         free_memory()
 
-    def get_runner(self, job, device):
-        key = (job["model"]["path"], job["model"]["kind"], device, job["quality"])
+    def get_runner(self, job, device, level=1):
+        overlap = job.get("overlap", "auto")
+        key = (job["model"]["path"], job["model"]["kind"], device, job["quality"], overlap, level)
         if self.runner is None or self.key != key:
             self.drop_runner()
-            q = QUALITY.get(job["quality"], QUALITY["balanced"])
+            q = settings_for(job["quality"], overlap)
             if job["model"]["kind"] == "demucs":
-                self.runner = DemucsRunner(job["model"], device, q)
+                self.runner = DemucsRunner(job["model"], device, q, level)
             else:
-                self.runner = UvrRunner(job["model"], device, q, Path(job["tempDir"]))
+                self.runner = UvrRunner(job["model"], device, q, Path(job["tempDir"]), level)
             self.key = key
         return self.runner
+
+    def separate(self, job, mix_wav, work, prog):
+        """Runs the model. With Smart VRAM management a graphics card that runs out of memory is not the end: it is
+        tried again with smaller and smaller pieces, and at last on the processor."""
+        device = resolve_device(job["device"])
+        smart = bool(job.get("smartVram", True))
+        level = memory_level(device) if smart else 1
+        if smart and self.key and self.key[0] == job["model"]["path"] and self.key[2] == device:
+            level = self.key[5]                  # the model is loaded already: its own memory is not "used up"
+        while True:
+            try:
+                prog(0.06, "Loading model on " + device.upper())
+                runner = self.get_runner(job, device, level)
+                if self.cancel.is_set():
+                    raise Cancelled()
+                return runner.separate(mix_wav, work, lambda f, s: prog(0.08 + 0.80 * f, s), self.cancel)
+            except Cancelled:
+                raise
+            except BaseException as exc:  # noqa: BLE001
+                if not (smart and device != "cpu" and out_of_memory(exc)):
+                    raise
+                sys.stderr.write(traceback.format_exc())
+            self.drop_runner()
+            if level < 3:
+                level = max(2, level + 1)
+                prog(0.06, "Low graphics memory - trying again with smaller pieces")
+            else:
+                device = "cpu"
+                prog(0.06, "Not enough graphics memory - using the processor instead")
 
     def run(self, jobs):
         try:
@@ -583,7 +656,7 @@ class Engine:
                 except BaseException as exc:  # noqa: BLE001
                     sys.stderr.write(traceback.format_exc())
                     text = str(exc) or exc.__class__.__name__
-                    if "out of memory" in text.lower():
+                    if out_of_memory(exc):
                         text = ("The GPU ran out of memory. Close other GPU programs, set Quality to Fast, "
                                 "or switch the device to CPU in Settings.")
                     emit(event="job_error", index=i, message=text)
@@ -609,24 +682,32 @@ class Engine:
         try:
             prog(0.01, "Reading audio")
             mix_wav = work / "mix.wav"
-            run_ffmpeg(["-i", str(src), "-vn", "-ac", "2", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_f32le", str(mix_wav)],
-                       self.cancel)
-            device = resolve_device(job["device"])
-            prog(0.06, "Loading model on " + device.upper())
-            runner = self.get_runner(job, device)
-            if self.cancel.is_set():
-                raise Cancelled()
-            stems = runner.separate(mix_wav, work, lambda f, s: prog(0.08 + 0.80 * f, s), self.cancel)
+            sample = float(job.get("sample", 0))          # a test: only this many seconds of the file
+            cut = []
+            if sample > 0:
+                duration = probe_file(str(src))["duration"]
+                # from a third of the way in, where a song is usually singing, not still starting
+                start = max(0.0, min(duration * 0.3, duration - sample)) if duration else 0.0
+                cut = ["-ss", "%.3f" % start, "-t", "%.3f" % sample]
+            run_ffmpeg(cut + ["-i", str(src), "-vn", "-ac", "2", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_f32le",
+                              str(mix_wav)], self.cancel)
+            stems = self.separate(job, mix_wav, work, prog)
             if not stems:
                 raise RuntimeError("The model produced no output.")
+            original = None
+            if sample > 0:
+                import soundfile as sf
+                original = sf.read(str(mix_wav), dtype="float32", always_2d=True)[0]
             mix_wav.unlink(missing_ok=True)
             prog(0.90, "Writing files")
-            return self.write_outputs(job, src, stems, work, prog)
+            return self.write_outputs(job, src, stems, work, prog, original)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
-    def write_outputs(self, job, src, stems, work, prog):
+    def write_outputs(self, job, src, stems, work, prog, original=None):
         base = safe_name(src.stem)
+        if original is not None:          # a test is kept apart, and named after its model so they can be compared
+            base = safe_name("%s [test %ds, %s]" % (base[:80], int(float(job["sample"])), job["model"].get("name", "")))
         folder = Path(job["outDir"]) / base
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -640,10 +721,13 @@ class Engine:
             return "+".join(names) if len(names) <= 3 else str(len(names)) + " stems"
 
         is_video = src.suffix.lower() in VIDEO_EXTS
-        want_video = bool(job.get("writeVideo")) and is_video
+        want_video = bool(job.get("writeVideo")) and is_video and original is None
         want_audio = bool(job.get("writeAudio", True)) or not want_video
         fmt, mode = job["format"], job["mode"]
         outputs = []
+        if original is not None:
+            want_audio = True
+            outputs.append({"label": "original", "path": str(write_audio(folder / (base + " (original)"), original, fmt))})
         if want_audio:                                    # stems saved as plain audio files
             selected = pick(job["stems"])
             if mode in ("separate", "both"):
@@ -783,6 +867,24 @@ def line_up(video, track, expected):
     return lag, gain
 
 
+def sound_options(req, length):
+    """The Editor's "Sound options", as FFmpeg filters applied to the finished mix."""
+    filters = []
+    if req.get("denoise"):
+        filters.append("afftdn=nr=20:nf=-30:tn=1")                  # follows the noise floor by itself
+    if req.get("loudness"):
+        filters.append("loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100")
+    fade = float(req.get("fadeIn", 0))
+    if fade > 0:
+        filters.append("afade=t=in:d=%.2f" % fade)
+    fade = float(req.get("fadeOut", 0))
+    if fade > 0 and length:
+        filters.append("afade=t=out:st=%.3f:d=%.2f" % (max(0.0, length - fade), fade))
+    if req.get("mono"):
+        filters.append("pan=mono|c0=0.5*c0+0.5*c1")                 # one channel: the same in both ears
+    return filters
+
+
 def do_edit(req, cancel):
     def prog(frac, stage):
         emit(event="ed_progress", fraction=max(0.0, min(frac, 1.0)), stage=stage)
@@ -862,7 +964,11 @@ def do_edit(req, cancel):
                 tail += "amix=inputs=%d:duration=longest:dropout_transition=0:normalize=0," % len(chains)
             # no limiter when cancelling: it would change levels that have to match exactly
             exact = flip_only or (cancelling and all(is_cancel_track(t) for t in tracks))
-            parts.append(tail + ("anull" if exact else limiter()) + "[mix]")
+            options = sound_options(req, length)
+            if flip_only and options:                     # any change would stop it cancelling
+                notes.append("Sound options were left out: a flipped file has to stay exactly as it is.")
+                options = []
+            parts.append(tail + ",".join(["anull" if exact else limiter()] + options) + "[mix]")
             graph = ";".join(parts)
 
         folder = Path(req["outDir"])

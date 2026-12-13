@@ -5,13 +5,11 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.Scrollable;
-import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -40,6 +38,7 @@ public final class SettingsPage extends JPanel {
     private final JLabel modelsPath = Widgets.label("", 14f, Font.PLAIN, Theme.TEXT);
     private final JLabel outPath = Widgets.label("", 14f, Font.PLAIN, Theme.TEXT);
     private final JLabel dlPath = Widgets.label("", 14f, Font.PLAIN, Theme.TEXT);
+    private Widgets.Segmented startSwitch;
 
     public SettingsPage(App app) {
         this.app = app;
@@ -80,7 +79,8 @@ public final class SettingsPage extends JPanel {
         pr.setOpaque(false);
         pythonField.setText(app.settings.get("pythonPath", ""));
         pythonField.putClientProperty("JTextField.placeholderText", "Automatic");
-        pythonField.putClientProperty("FlatLaf.style", "arc:999;margin:8,16,8,16;borderWidth:1;focusWidth:0;borderColor:" + Theme.hex(Theme.BORDER) + ";focusedBorderColor:" + Theme.hex(Theme.TEXT));
+        Theme.onChange(pythonField, () -> pythonField.putClientProperty("FlatLaf.style", "arc:999;margin:8,16,8,16;borderWidth:1;focusWidth:0;borderColor:"
+                + Theme.hex(Theme.BORDER) + ";focusedBorderColor:" + Theme.hex(Theme.TEXT)));
         pr.add(pythonField, BorderLayout.CENTER);
         pr.add(Widgets.button("Browse", Widgets.Kind.SECONDARY, () -> {
             java.util.List<java.io.File> files = Pickers.files(app.frame, "Choose the Python program", null, false);
@@ -111,66 +111,59 @@ public final class SettingsPage extends JPanel {
         proc.add(dev);
         proc.add(Widgets.vgap(8));
         proc.add(Widgets.left(Widgets.muted("Automatic uses the graphics card when there is one, otherwise the CPU (slower).")));
+        proc.add(Widgets.vgap(14));
+        JPanel vr = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
+        vr.setOpaque(false);
+        vr.add(Widgets.label("Smart VRAM management", 14f, Font.PLAIN, Theme.TEXT));
+        vr.add(new Widgets.Segmented(new String[][]{{"on", "On"}, {"off", "Off"}}, app.settings.get("vram", "on"),
+                v -> app.settings.set("vram", v)));
+        vr.setAlignmentX(0f);
+        proc.add(vr);
+        proc.add(Widgets.vgap(8));
+        proc.add(Widgets.left(Widgets.muted("Fits the work to the free graphics memory, and tries again with smaller pieces if it runs out.")));
         proc.setAlignmentX(0f);
         JPanel procBox = Widgets.column();
         procBox.add(proc);
         procBox.add(Widgets.vgap(20));
         layout.add(procBox, 0, 1);
 
-        // ---------------------------------------------------------------- appearance
-        Widgets.Round look = card();
-        look.add(Widgets.left(Widgets.heading("Appearance")));
-        look.add(Widgets.vgap(12));
-        JPanel lookRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
-        lookRow.setOpaque(false);
-        lookRow.add(Widgets.label("Theme", 14f, Font.PLAIN, Theme.TEXT));
-        Widgets.Segmented[] seg = new Widgets.Segmented[1];
-        seg[0] = new Widgets.Segmented(new String[][]{{"light", "Light"}, {"dark", "Dark"}},
-                Theme.isDark() ? "dark" : "light", v -> {
-            if (!app.switchTheme(v.equals("dark"))) seg[0].select(Theme.isDark() ? "dark" : "light");
-        });
-        lookRow.add(seg[0]);
-        lookRow.setAlignmentX(0f);
-        look.add(lookRow);
-        look.add(Widgets.vgap(8));
-        look.add(Widgets.left(Widgets.muted("Also on the button at the bottom of the sidebar.")));
-        look.add(Widgets.vgap(16));
-        JPanel fxRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
-        fxRow.setOpaque(false);
-        fxRow.add(Widgets.label("Animations", 14f, Font.PLAIN, Theme.TEXT));
-        fxRow.add(new Widgets.Segmented(new String[][]{{"on", "On"}, {"off", "Off"}}, app.settings.get("animations", "on"), v -> {
-            app.settings.set("animations", v);
-            Fx.setEnabled(v.equals("on"));
-            app.frame.repaint();
-        }));
-        fxRow.setAlignmentX(0f);
-        look.add(fxRow);
-        look.add(Widgets.vgap(8));
-        look.add(Widgets.left(Widgets.muted("Particles and motion. They pause while the window is not in use.")));
-        look.add(Widgets.vgap(16));
-        JPanel sizeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
-        sizeRow.setOpaque(false);
-        sizeRow.add(Widgets.label("Interface size", 14f, Font.PLAIN, Theme.TEXT));
-        JLabel sizeNote = Widgets.muted(sizeNote());
-        sizeRow.add(new Widgets.Segmented(new String[][]{{"auto", "Auto"}, {"1.0", "100%"}, {"1.25", "125%"}, {"1.5", "150%"}, {"2.0", "200%"}, {"2.5", "250%"}},
-                app.settings.get("uiScale", "auto"), v -> {
-            app.settings.set("uiScale", v);
-            if (v.equals("auto")) app.settings.set("autoScale", null);
-            // after the click has been handled, because the window is rebuilt around us
-            SwingUtilities.invokeLater(() -> {
-                if (Scaling.applyLive(app.frame)) sizeNote.setText(sizeNote());
-                else offerRestart();
-            });
-        }));
-        sizeRow.setAlignmentX(0f);
-        look.add(sizeRow);
-        look.add(Widgets.vgap(8));
-        look.add(Widgets.left(sizeNote));
-        look.setAlignmentX(0f);
-        JPanel lookBox = Widgets.column();
-        lookBox.add(look);
-        lookBox.add(Widgets.vgap(20));
-        layout.add(lookBox, 1, 2);
+        // ---------------------------------------------------------------- startup
+        Widgets.Round startup = card();
+        startup.add(Widgets.left(Widgets.heading("Startup and closing")));
+        startup.add(Widgets.vgap(12));
+        JPanel su = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
+        su.setOpaque(false);
+        su.add(Widgets.label("Start with the computer", 14f, Font.PLAIN, Theme.TEXT));
+        startSwitch = new Widgets.Segmented(new String[][]{{"off", "Off"}, {"on", "On"}},
+                app.settings.get("autoStart", "off"), this::setAutoStart);
+        su.add(startSwitch);
+        su.setAlignmentX(0f);
+        startup.add(su);
+        startup.add(Widgets.vgap(8));
+        boolean possible = AutoStart.command() != null;
+        startup.add(Widgets.left(Widgets.muted(possible
+                ? "Opens Aether Audio by itself when you sign in to this computer."
+                : "Available when the app runs from its .jar or .exe file.")));
+        for (java.awt.Component c : startSwitch.getComponents()) c.setEnabled(possible);
+        startup.add(Widgets.vgap(16));
+        JPanel cl = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
+        cl.setOpaque(false);
+        cl.add(Widgets.label("The close button", 14f, Font.PLAIN, Theme.TEXT));
+        boolean tray = Tray.supported();
+        cl.add(new Widgets.Segmented(new String[][]{{"quit", "Quits"}, {"minimize", tray ? "Hides to tray" : "Minimizes"}},
+                app.settings.get("onClose", "quit"), v -> app.settings.set("onClose", v)));
+        cl.add(Widgets.button("Quit now", Widgets.Kind.GHOST, app::quit));
+        cl.setAlignmentX(0f);
+        startup.add(cl);
+        startup.add(Widgets.vgap(8));
+        startup.add(Widgets.left(Widgets.muted(tray
+                ? "Hidden, the app carries on in the background. Click its tray icon to open it, or right-click it to quit."
+                : "This system has no tray: minimized, the app carries on. Close it again from the taskbar, or press Quit now, to stop it.")));
+        startup.setAlignmentX(0f);
+        JPanel startBox = Widgets.column();
+        startBox.add(startup);
+        startBox.add(Widgets.vgap(20));
+        layout.add(startBox, 0, 2);
 
         // ---------------------------------------------------------------- folders
         Widgets.Round folders = card();
@@ -248,25 +241,47 @@ public final class SettingsPage extends JPanel {
         app.onSetupChanged(this::refreshStatus);
         refreshStatus();
         refreshPaths();
+        if (possible) readAutoStart();
     }
 
-    private static String sizeNote() {
-        return String.format("Auto fits the size to your screen (now %d%%).", Math.round(Scaling.current() * 100));
+    /** Shows what the system really has: the entry may have been switched off outside the app. */
+    private void readAutoStart() {
+        background(() -> {
+            boolean on = AutoStart.isOn();
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                app.settings.set("autoStart", on ? "on" : "off");
+                startSwitch.select(on ? "on" : "off");
+            });
+        });
     }
 
-    /** Only where the size cannot be changed while running (Linux). */
-    private void offerRestart() {
-        if (System.getProperty("os.name", "").toLowerCase().contains("mac")) {
-            app.toast("macOS sets the interface size itself.", App.Toast.INFO);
-            return;
-        }
-        boolean busy = app.isBusy();
-        int r = JOptionPane.showConfirmDialog(app.frame, busy
-                        ? "The new size applies the next time Aether Audio starts. A job is running, so it cannot restart now."
-                        : "Restart Aether Audio now to use the new size?",
-                "Interface size", busy ? JOptionPane.DEFAULT_OPTION : JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (!busy && r == JOptionPane.YES_OPTION && !Scaling.restart())
-            app.toast("Could not restart by itself - close and open Aether Audio again.", App.Toast.WARN);
+    private void setAutoStart(String value) {
+        boolean on = value.equals("on");
+        background(() -> {
+            String failed = null;
+            try {
+                AutoStart.set(on);
+            } catch (java.io.IOException e) {
+                failed = e.getMessage();
+            }
+            String why = failed;
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                if (why == null) {
+                    app.settings.set("autoStart", value);
+                    app.settings.set("autoStartCommand", on ? AutoStart.commandLine(AutoStart.command()) : null);
+                } else {
+                    app.log("Start with the computer: " + why);
+                    app.toast(why, App.Toast.BAD);
+                    readAutoStart();
+                }
+            });
+        });
+    }
+
+    private static void background(Runnable work) {
+        Thread t = new Thread(work, "aether-startup-entry");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static Widgets.Round card() {

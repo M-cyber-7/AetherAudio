@@ -94,6 +94,9 @@ public final class EditorPage extends JPanel {
     private final JButton exportBtn = Widgets.button("Export", Widgets.Kind.PRIMARY, this::export);
     private final JButton cancelBtn = Widgets.button("Cancel", Widgets.Kind.DANGER, this::cancel);
 
+    private boolean mono, denoise, loudness;            // sound options
+    private int fadeIn, fadeOut;
+
     private boolean processing;
     private Engine.Run run;
     private boolean answered;      // the engine sent ed_done / ed_error / ed_cancelled
@@ -126,8 +129,9 @@ public final class EditorPage extends JPanel {
         Responsive layout = new Responsive(1080, 36);
         layout.add(buildVideoBlock(), 0, 0);
         layout.add(buildTracksBlock(), 1, 1);
-        layout.add(Widgets.section("Save as", buildOutputBlock()), 0, 2);
-        layout.add(resultsCard, 1, 3);
+        layout.add(Widgets.section("Sound options", buildSoundBlock()), 0, 2);
+        layout.add(Widgets.section("Save as", buildOutputBlock()), 0, 3);
+        layout.add(resultsCard, 1, 4);
         col.add(layout);
 
         JScrollPane scroll = new JScrollPane(col, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -218,6 +222,36 @@ public final class EditorPage extends JPanel {
         card.add(hint, BorderLayout.SOUTH);
         card.setAlignmentX(0f);
         return Widgets.section("New audio tracks", card);
+    }
+
+    private JComponent buildSoundBlock() {
+        JPanel col = Widgets.column();
+        col.add(option("Channels", new String[][]{{"", "Stereo"}, {"1", "Mono"}}, v -> mono = !v.isEmpty()));
+        col.add(Widgets.vgap(10));
+        col.add(option("Reduce noise", new String[][]{{"", "Off"}, {"1", "On"}}, v -> denoise = !v.isEmpty()));
+        col.add(Widgets.vgap(10));
+        col.add(option("Even out loudness", new String[][]{{"", "Off"}, {"1", "On"}}, v -> loudness = !v.isEmpty()));
+        col.add(Widgets.vgap(10));
+        col.add(option("Fade in", new String[][]{{"0", "Off"}, {"2", "2 s"}, {"5", "5 s"}}, v -> fadeIn = Integer.parseInt(v)));
+        col.add(Widgets.vgap(10));
+        col.add(option("Fade out", new String[][]{{"0", "Off"}, {"2", "2 s"}, {"5", "5 s"}}, v -> fadeOut = Integer.parseInt(v)));
+        col.add(Widgets.vgap(8));
+        col.add(Widgets.left(Widgets.muted("These change the finished mix, including the video's own sound if you keep it.")));
+        return col;
+    }
+
+    /** A name and a switch beside it; the first choice is the one switched on to begin with. */
+    private JComponent option(String name, String[][] choices, java.util.function.Consumer<String> chosen) {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        row.setOpaque(false);
+        JLabel label = Widgets.label(name, 14f, Font.PLAIN, Theme.TEXT);
+        label.setPreferredSize(new Dimension(150, 26));
+        row.add(label);
+        row.add(new Widgets.Segmented(choices, choices[0][0], v -> {
+            chosen.accept(v);
+            changed();
+        }));
+        return Widgets.left(row);
     }
 
     private JComponent buildOutputBlock() {
@@ -511,6 +545,11 @@ public final class EditorPage extends JPanel {
         req.put("keepOriginal", keepsOriginal());
         req.put("originalVolume", originalVolume.getValue());
         req.put("tracks", list);
+        req.put("mono", mono);
+        req.put("denoise", denoise);
+        req.put("loudness", loudness);
+        req.put("fadeIn", fadeIn);
+        req.put("fadeOut", fadeOut);
         req.put("writeVideo", video != null && !choice.equals("audio"));
         req.put("writeAudio", !choice.equals("video"));
         req.put("format", app.settings.get("editorFormat", "wav"));

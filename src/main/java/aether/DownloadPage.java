@@ -43,7 +43,8 @@ import java.util.stream.Stream;
 
 /**
  * Download audio or video from a link or a whole playlist, over this computer's own connection (yt-dlp), through a
- * proxy, or by a cobalt server the user picks. Playlists can be separated as they arrive or after the last one.
+ * proxy, or by a cobalt server the user picks. Downloads can be separated by themselves: one by one, while the next
+ * ones are still downloading, or after the last one.
  */
 public final class DownloadPage extends JPanel {
     private static final String DIRECT = "direct", PROXY = "proxy", COBALT = "cobalt";
@@ -55,6 +56,8 @@ public final class DownloadPage extends JPanel {
     private final JTextField server = new JTextField();
     private final JPasswordField apiKey = new JPasswordField();
     private Widgets.Segmented kind;
+    private Widgets.Segmented then;                 // what happens after downloading
+    private final JLabel thenHint = Widgets.muted(" ");
     private Widgets.Segmented route;
     private final JPanel routeBox = Widgets.column();
     private final JPanel keyRow = new JPanel(new BorderLayout());
@@ -101,6 +104,11 @@ public final class DownloadPage extends JPanel {
     private int index, failed, failedInRow, separated, notSeparated;
     private boolean separating;
     private String stopReason;
+    private boolean severalFiles;                   // numbered names and "Video 3 of 12" messages
+    private final List<File> waiting = new ArrayList<>();    // side by side: downloaded, not yet being separated
+    private boolean inSeparator;                    // one of our batches is being separated
+    private boolean allDownloaded;
+    private int runNumber;                               // counts runs, so that a late answer from an old one is ignored
 
     /** What one download came to. */
     private static final class Result {
@@ -130,7 +138,7 @@ public final class DownloadPage extends JPanel {
         card.add(Widgets.vgap(10));
         JPanel urlRow = new JPanel(new BorderLayout(10, 0));
         urlRow.setOpaque(false);
-        pill(url, "Paste a video or playlist link, for example https://www.youtube.com/watch?v=...");
+        pill(url, "Paste a video or playlist link - or several links with spaces between them");
         url.addActionListener(e -> start());
         urlRow.add(url, BorderLayout.CENTER);
         urlRow.add(Widgets.button("Paste", Widgets.Kind.SECONDARY, this::paste), BorderLayout.EAST);
@@ -149,6 +157,24 @@ public final class DownloadPage extends JPanel {
         row2.add(cancelBtn);
         row2.setAlignmentX(0f);
         card.add(row2);
+        card.add(Widgets.vgap(16));
+
+        card.add(Widgets.left(Widgets.muted("After downloading, separate")));
+        card.add(Widgets.vgap(6));
+        then = new Widgets.Segmented(new String[][]{{Dialogs.Choice.ONLY, "Not now"}, {Dialogs.Choice.EACH, "One by one"},
+                {Dialogs.Choice.NOW, "Side by side"}, {Dialogs.Choice.ALL, "All at the end"}},
+                thenMode(), v -> {
+            app.settings.set("dlThen", v);
+            refreshThen();
+        });
+        JPanel thenRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));   // keeps the switch its own width
+        thenRow.setOpaque(false);
+        thenRow.setAlignmentX(0f);
+        thenRow.add(then);
+        card.add(thenRow);
+        card.add(Widgets.vgap(6));
+        card.add(Widgets.left(thenHint));
+        refreshThen();
         card.add(Widgets.vgap(16));
 
         buildRoute(card);
@@ -223,8 +249,8 @@ public final class DownloadPage extends JPanel {
 
     private static void pill(JTextField field, String placeholder) {
         field.putClientProperty("JTextField.placeholderText", placeholder);
-        field.putClientProperty("FlatLaf.style", "arc:999;margin:8,16,8,16;borderWidth:1;focusWidth:0;borderColor:"
-                + Theme.hex(Theme.BORDER) + ";focusedBorderColor:" + Theme.hex(Theme.TEXT));
+        Theme.onChange(field, () -> field.putClientProperty("FlatLaf.style", "arc:999;margin:8,16,8,16;borderWidth:1;focusWidth:0;borderColor:"
+                + Theme.hex(Theme.BORDER) + ";focusedBorderColor:" + Theme.hex(Theme.TEXT)));
     }
 
     // ================================================================== route
@@ -410,12 +436,26 @@ public final class DownloadPage extends JPanel {
         apiKey.setEnabled(!b);
         for (Component c : kind.getComponents()) c.setEnabled(!b);
         for (Component c : route.getComponents()) c.setEnabled(!b);
+        for (Component c : then.getComponents()) c.setEnabled(!b);
     }
 
     private void say(Color color, String message) {
         stage.setForeground(color);
         String m = message.length() > 260 ? message.substring(0, 260) + "..." : message;
         stage.setText("<html><body style='width:430px'>" + Dialogs.escape(m) + "</body></html>");
+    }
+
+    private String thenMode() {
+        return app.settings.get("dlThen", Dialogs.Choice.ONLY);
+    }
+
+    private void refreshThen() {
+        String m = thenMode();
+        thenHint.setText(m.equals(Dialogs.Choice.EACH) ? "Download a file, separate it, then download the next one."
+                : m.equals(Dialogs.Choice.NOW) ? "Keep downloading while the finished files are separated."
+                : m.equals(Dialogs.Choice.ALL) ? "Download every file first, then separate them all."
+                : "Files are only saved; separate them when you like.");
+        thenHint.setToolTipText(m.equals(Dialogs.Choice.ONLY) ? null : "Uses the model and stems chosen on the Separate tab.");
     }
 
     // ================================================================== starting
@@ -436,7 +476,10 @@ public final class DownloadPage extends JPanel {
             app.toast("Paste a link first.", App.Toast.WARN);
             return;
         }
-        if (!link.matches("(?i)^https?://.+")) {
+        String[] links = link.split("\\s+");
+        boolean several = links.length > 1;
+        for (String l : links) several &= l.matches("(?i)^https?://.+");
+        if (!link.matches("(?i)^https?://.+") || (links.length > 1 && !several)) {
             app.toast("That does not look like a web link (it should start with http).", App.Toast.WARN);
             return;
         }
@@ -448,12 +491,32 @@ public final class DownloadPage extends JPanel {
         if (via == null) return;
         cancelled = false;
         bar.setValue(0);
-        if (namesPlaylist(link)) listPlaylist(link, via);
-        else single(link);
+        boolean playlist = !several && namesPlaylist(link);
+        if (!playlist && !thenMode().equals(Dialogs.Choice.ONLY)) {      // say now, not after a long download
+            String why = app.separate.whyNot("video".equals(app.settings.get("dlKind", "audio")));
+            if (why != null) {
+                app.toast("Cannot separate yet: " + why + " Or choose 'Not now'.", App.Toast.WARN);
+                return;
+            }
+        }
+        if (several) {
+            List<Dialogs.Entry> entries = new ArrayList<>();
+            for (String l : links) entries.add(new Dialogs.Entry(l, l, -1));
+            runQueue(entries, thenMode(), true);
+        } else if (playlist) {
+            listPlaylist(link, via);
+        } else {
+            single(link);
+        }
     }
 
-    /** Downloads one link, then (if ticked) hands the file to the Separate tab. */
+    /** Downloads one link and separates it when "After downloading" says so. */
     private void single(String link) {
+        if (!thenMode().equals(Dialogs.Choice.ONLY)
+                && app.separate.whyNot("video".equals(app.settings.get("dlKind", "audio"))) == null) {
+            runQueue(List.of(new Dialogs.Entry(link, link, -1)), Dialogs.Choice.EACH, false);
+            return;
+        }
         setBusy(true);
         say(Theme.MUTED, "Starting...");
         downloadOne(link, false, f -> bar.setValue((int) (f * 1000)), "", r -> {
@@ -593,26 +656,35 @@ public final class DownloadPage extends JPanel {
                 namesVideo(link), app.separate.whyNot(video), app.separate.settingsSummary());
         if (choice == null) say(Theme.MUTED, "Cancelled");
         else if (choice.mode.equals(Dialogs.Choice.SINGLE)) single(link);
-        else runPlaylist(choice);
+        else {
+            then.select(thenMode());                        // the box remembers what was picked in it
+            refreshThen();
+            runQueue(choice.entries, choice.mode, true);
+        }
     }
 
-    /** Starts working through the chosen playlist entries in the chosen mode. */
-    private void runPlaylist(Dialogs.Choice choice) {
-        queue = choice.entries;
-        mode = choice.mode;
+    /** Starts working through several downloads (or one that is to be separated) in the chosen mode. */
+    private void runQueue(List<Dialogs.Entry> entries, String how, boolean several) {
+        queue = entries;
+        mode = how;
+        severalFiles = several;
+        runNumber++;
         got.clear();
+        waiting.clear();
+        inSeparator = allDownloaded = false;
         index = failed = failedInRow = separated = notSeparated = 0;
         stopReason = null;
         separating = false;
         cancelled = false;
         setBusy(true);
         bar.setValue(0);
-        app.log("Playlist: " + queue.size() + " video(s), mode " + mode);
+        app.log("Downloading " + queue.size() + " file(s), mode " + mode);
         next();
     }
 
     /** "Video 3 of 12 - ", for status lines. */
     private String position() {
+        if (!severalFiles) return "";
         return "Video " + Math.min(index + 1, queue.size()) + " of " + queue.size() + " - ";
     }
 
@@ -621,12 +693,22 @@ public final class DownloadPage extends JPanel {
      * Stops when the list is done, cancelled, or too many downloads in a row failed.
      */
     private void next() {
+        if (queue == null) return;
         if (cancelled) {
             finishPlaylist();
             return;
         }
         if (index >= queue.size() || stopReason != null) {
-            if (mode.equals(Dialogs.Choice.ALL) && !got.isEmpty() && !separating) {
+            if (mode.equals(Dialogs.Choice.NOW)) {
+                allDownloaded = true;
+                if (!inSeparator && waiting.isEmpty()) {
+                    finishPlaylist();
+                } else {
+                    bar.setIndeterminate(true);
+                    say(Theme.MUTED, "Downloads done - separating the rest. The Separate tab shows the details.");
+                    feed();
+                }
+            } else if (mode.equals(Dialogs.Choice.ALL) && !got.isEmpty() && !separating) {
                 separating = true;
                 separate(new ArrayList<>(got), this::finishPlaylist);
             } else {
@@ -636,7 +718,7 @@ public final class DownloadPage extends JPanel {
         }
         say(Theme.MUTED, position() + "starting...");
         int n = queue.size();
-        downloadOne(queue.get(index).url, true, f -> bar.setValue((int) ((index + f * 0.9) / n * 1000)), position(), r -> {
+        downloadOne(queue.get(index).url, severalFiles, f -> bar.setValue((int) ((index + f * 0.9) / n * 1000)), position(), r -> {
             if (r.cancelled) {
                 cancelled = true;
                 finishPlaylist();
@@ -646,6 +728,7 @@ public final class DownloadPage extends JPanel {
                 failed++;
                 failedInRow++;
                 say(Theme.BAD, position() + r.error);
+                if (!severalFiles) stopReason = r.error + hint(r);
                 if (r.blocked || failedInRow >= 3) {        // carrying on would only make a block worse
                     stopReason = r.error + hint(r);
                 }
@@ -660,6 +743,11 @@ public final class DownloadPage extends JPanel {
                     index++;
                     waitThenNext();
                 });
+            } else if (mode.equals(Dialogs.Choice.NOW)) {
+                waiting.add(r.path.toFile());
+                feed();
+                index++;
+                waitThenNext();
             } else {
                 index++;
                 waitThenNext();
@@ -687,6 +775,55 @@ public final class DownloadPage extends JPanel {
         pause.start();
     }
 
+    /**
+     * Side by side: gives the Separate tab whatever has been downloaded since its last batch. Downloads carry on
+     * meanwhile; the run ends when both are through.
+     */
+    private void feed() {
+        if (queue == null || inSeparator || waiting.isEmpty() || cancelled) return;
+        int mine = runNumber;
+        if (app.separate.isBusy()) {                        // the user's own run: look again shortly
+            Timer again = new Timer(2000, e -> {
+                if (mine == runNumber) feed();
+            });
+            again.setRepeats(false);
+            again.start();
+            return;
+        }
+        List<File> batch = new ArrayList<>(waiting);
+        waiting.clear();
+        inSeparator = true;
+        boolean started = app.separate.separateNow(batch, separated + notSeparated > 0, outcome -> {
+            if (mine != runNumber || queue == null) return;
+            inSeparator = false;
+            separated += outcome.done;
+            notSeparated += outcome.failed;
+            if (outcome.cancelled) stopAll();
+            else if (allDownloaded && waiting.isEmpty()) finishPlaylist();
+            else feed();
+        });
+        if (!started) {
+            inSeparator = false;
+            String why = app.separate.whyNot("video".equals(app.settings.get("dlKind", "audio")));
+            stopReason = "Could not start separating. " + (why == null ? "See the Separate tab." : why);
+            if (allDownloaded) finishPlaylist();            // otherwise the download loop ends the run
+        }
+    }
+
+    /** Stops the downloading part and ends the run. */
+    private void stopAll() {
+        cancelled = true;
+        if (pause != null) {                               // resting between videos or waiting for the Separate tab
+            pause.stop();
+            pause = null;
+            finishPlaylist();
+        } else if (run != null) {
+            run.cancel();                                  // its answer ends the run
+        } else {
+            finishPlaylist();
+        }
+    }
+
     /** Hands files to the Separate tab and calls {@code then} once it is done (waits if it is busy). */
     private void separate(List<File> what, Runnable then) {
         if (app.separate.isBusy()) {
@@ -694,10 +831,14 @@ public final class DownloadPage extends JPanel {
             later(2000, () -> separate(what, then));
             return;
         }
-        say(Theme.MUTED, (what.size() == 1 && mode.equals(Dialogs.Choice.EACH) ? position() + "separating"
+        say(Theme.MUTED, (severalFiles && mode.equals(Dialogs.Choice.EACH) ? position() + "separating"
                 : "Separating " + what.size() + " file(s)") + " - the Separate tab shows the details");
         if (mode.equals(Dialogs.Choice.ALL)) bar.setIndeterminate(true);
+        int mine = runNumber;
+        inSeparator = true;
         boolean started = app.separate.separateNow(what, separated + notSeparated > 0, outcome -> {
+            if (mine != runNumber || queue == null) return;
+            inSeparator = false;
             bar.setIndeterminate(false);
             separated += outcome.done;
             notSeparated += outcome.failed;
@@ -709,6 +850,7 @@ public final class DownloadPage extends JPanel {
             }
         });
         if (!started) {
+            inSeparator = false;
             bar.setIndeterminate(false);
             String why = app.separate.whyNot("video".equals(app.settings.get("dlKind", "audio")));
             stopReason = "Could not start separating. " + (why == null ? "See the Separate tab." : why);
@@ -720,13 +862,14 @@ public final class DownloadPage extends JPanel {
     private void finishPlaylist() {
         if (queue == null) return;
         int total = queue.size();
-        StringBuilder s = new StringBuilder(cancelled ? "Stopped. " : "Playlist finished. ");
+        StringBuilder s = new StringBuilder(cancelled ? "Stopped. " : "Finished. ");
         s.append(got.size()).append(" of ").append(total).append(" downloaded");
         if (!mode.equals(Dialogs.Choice.ONLY)) s.append(", ").append(separated).append(" separated");
         if (failed > 0) s.append(", ").append(failed).append(" failed to download");
         if (notSeparated > 0 && !cancelled) s.append(", ").append(notSeparated).append(" failed to separate");
         s.append('.');
         if (stopReason != null) s.append(' ').append(stopReason);
+        if (!severalFiles && got.isEmpty() && stopReason != null) s = new StringBuilder(stopReason);
         boolean clean = !cancelled && stopReason == null && failed == 0 && notSeparated == 0;
         queue = null;
         setBusy(false);
@@ -748,15 +891,13 @@ public final class DownloadPage extends JPanel {
         cancelled = true;
         cancelBtn.setEnabled(false);
         say(Theme.MUTED, "Cancelling...");
-        if (pause != null) {                         // resting between videos or waiting for the Separate tab
-            pause.stop();
-            pause = null;
-            finishPlaylist();
-        } else if (run != null) {
-            run.cancel();
-        } else if (queue != null && app.separate.isBusy()) {
-            app.separate.cancel();
-        }
+        boolean separatingOurs = inSeparator;
+        if (separatingOurs) app.separate.cancel();
+        if (queue == null) {                               // a plain download or the reading of a playlist
+            if (run != null) run.cancel();
+        } else if (pause != null || run != null || !separatingOurs) {
+            stopAll();
+        }                                                  // else the Separate tab's answer ends the run
     }
 
     // ================================================================== the list of files

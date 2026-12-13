@@ -42,6 +42,7 @@ final class Fancy {
             add(Widgets.vgap(4));
             add(subtitle);
             setAlignmentX(0f);
+            Theme.onChange(this, () -> backdrop = null);        // drawn once and kept: draw it in the new colours
             Fx.ambient(this, dt -> {
                 time += dt;
                 field.step(dt, getHeight(), 0);
@@ -68,7 +69,7 @@ final class Fancy {
                     w, h, Theme.mix(Theme.SURFACE, Theme.ACCENT, dark ? 0.16 : 0.45)));
             g.fill(new RoundRectangle2D.Float(0, 0, w, h, 34, 34));
             for (int i = 0; i < 4; i++) {
-                Gears.rivet(g, i % 2 == 0 ? 13 : w - 13, i < 2 ? 13 : h - 13, 3.2f,
+                Decor.corner(g, i % 2 == 0 ? 13 : w - 13, i < 2 ? 13 : h - 13, 3.2f,
                         Theme.mix(Theme.SURFACE, Theme.TEXT, dark ? 0.38 : 0.30));
             }
             g.dispose();
@@ -88,11 +89,7 @@ final class Fancy {
             int textRight = 0;
             for (Component c : texts) textRight = Math.max(textRight, c.getX() + c.getPreferredSize().width);
             int from = Math.max(textRight + 30, w - 420), room = w - 24 - from;
-            if (room >= 110) {
-                float used = Gears.train(g2, from, 10, room, h - 20, 4, time, 0.9f);
-                float r = Math.min(30, h * 0.24f);
-                if (room - used >= 2 * r + 22) Gears.gauge(g2, w - 24 - used - r - 18, h / 2f, r, time, 0.95f);
-            }
+            if (room >= 110) Decor.banner(g2, from, 10, room, h - 20, time, 0.9f);
             g2.dispose();
         }
     }
@@ -176,7 +173,7 @@ final class Fancy {
                 }
                 Color cog = Theme.isDark() ? Theme.BLUE : Theme.NAVY;
                 float turn = head / r + (isIndeterminate() ? time * 3 : 0) + (working() && Fx.enabled() ? time * 1.6f : 0);
-                Gears.gear(g2, head, h / 2f, r - 0.5f, 8, turn, cog);
+                Decor.token(g2, head, h / 2f, r - 0.5f, turn, cog);
             }
             g2.dispose();
         }
@@ -229,7 +226,7 @@ final class Fancy {
         g2.setStroke(new BasicStroke(highlight ? 2f : 1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, new float[]{6f, 7f}, phase));
         g2.draw(new RoundRectangle2D.Float(7, 7, w - 15, h - 15, 26, 26));
         for (int i = 0; i < 4; i++) {
-            Gears.rivet(g2, i % 2 == 0 ? 18 : w - 19, i < 2 ? 18 : h - 19, 3f, highlight ? Theme.TEXT : Theme.BORDER_HI);
+            Decor.corner(g2, i % 2 == 0 ? 18 : w - 19, i < 2 ? 18 : h - 19, 3f, highlight ? Theme.TEXT : Theme.BORDER_HI);
         }
         g2.dispose();
     }

@@ -71,7 +71,6 @@ import java.util.stream.Stream;
 
 /** The media player tab: picture, transport controls and playlist. The playing itself is done by {@link Playback}. */
 public final class PlayerPage extends JPanel {
-    private static final Color SCREEN = new Color(0x070C1C);
     private static final Color SCREEN_TEXT = new Color(0xE6ECFA);
     private static final Color SCREEN_MUTED = new Color(0x8FA3D0);
     private static final Set<String> EXTRA = Set.of("3gp", "mpg", "mpeg", "vob", "m2ts", "mka", "oga", "ac3");
@@ -83,14 +82,6 @@ public final class PlayerPage extends JPanel {
         Track(File file) {
             this.file = file;
         }
-    }
-
-    /** What survives a theme switch, which rebuilds the whole window. */
-    static final class State {
-        private final List<File> files = new ArrayList<>();
-        private int index = -1;
-        private double position;
-        private boolean playing;
     }
 
     private final App app;
@@ -107,7 +98,7 @@ public final class PlayerPage extends JPanel {
     private final JLabel totalLabel = Widgets.muted("0:00");
     private final JLabel title = new JLabel("Nothing loaded");
     private final JLabel listTitle = Widgets.heading("Playlist");
-    private final IconButton playButton, shuffleButton, repeatButton, muteButton, fullButton;
+    private final IconButton playButton, shuffleButton, repeatButton, muteButton, fullButton, monoButton;
 
     private Track current;
     private BufferedImage cover;
@@ -164,7 +155,7 @@ public final class PlayerPage extends JPanel {
         volume.value = (float) Math.max(0, Math.min(1, vol));
         playback.volume(volume.value);
 
-        setBackground(Theme.BG);
+        setOpaque(false);                                   // the app's background shows through
         setLayout(new BorderLayout(0, 14));
         setBorder(BorderFactory.createEmptyBorder(22, 28, 24, 28));
 
@@ -188,6 +179,10 @@ public final class PlayerPage extends JPanel {
         shuffleButton = new IconButton("shuffle", "Shuffle", this::toggleShuffle);
         repeatButton = new IconButton("repeat", "Repeat", this::cycleRepeat);
         muteButton = new IconButton("volume", "Mute (M)", this::toggleMute);
+        monoButton = new IconButton("mono", "Mono: the same sound in both ears (O)", this::toggleMono);
+        monoButton.on = "on".equals(app.settings.get("playerMono", "off"));
+        playback.mono(monoButton.on);
+        playback.equalizer(app.live.playerEq);
         fullButton = new IconButton("full", "Full screen (F)", () -> setFullScreen(fullFrame == null));
         shuffleButton.on = shuffle;
         showRepeat();
@@ -208,6 +203,7 @@ public final class PlayerPage extends JPanel {
         row.add(group(shuffleButton, repeatButton));
         volume.setPreferredSize(new Dimension(96, 22));
         row.add(group(muteButton, volume));
+        row.add(group(monoButton));
         row.add(group(fullButton));
         controls.add(row, BorderLayout.CENTER);
         controls.addComponentListener(new ComponentAdapter() {
@@ -700,6 +696,13 @@ public final class PlayerPage extends JPanel {
         volume.repaint();
     }
 
+    private void toggleMono() {
+        monoButton.on = !monoButton.on;
+        playback.mono(monoButton.on);
+        app.settings.set("playerMono", monoButton.on ? "on" : "off");
+        monoButton.repaint();
+    }
+
     private void toggleMute() {
         muted = !muted;
         playback.volume(muted ? 0 : volume.value);
@@ -751,6 +754,10 @@ public final class PlayerPage extends JPanel {
         return current == null ? null : current.file.getName();
     }
 
+    boolean hasTracks() {
+        return !model.isEmpty();
+    }
+
     boolean isPlaying() {
         return playback.playing();
     }
@@ -781,7 +788,7 @@ public final class PlayerPage extends JPanel {
     /** What is playing, as a rounded picture: the video, the cover, or turning gears. */
     void art(Graphics2D g, int x, int y, int w, int h, float arc) {
         RoundRectangle2D shape = new RoundRectangle2D.Float(x, y, w, h, arc, arc);
-        g.setColor(SCREEN);
+        g.setColor(Theme.screen());
         g.fill(shape);
         Graphics2D g2 = (Graphics2D) g.create();
         g2.clip(shape);
@@ -797,8 +804,7 @@ public final class PlayerPage extends JPanel {
             boolean small = h < 160;
             float gw = Math.min(w * (small ? 0.8f : 0.5f), 340), gh = Math.min(h * (small ? 0.74f : 0.46f), 220);
             float middle = y + h * (small ? 0.5f : 0.43f), left = x + (w - gw) / 2;
-            float used = Gears.train(g2, left, middle - gh / 2, gw, gh, 4, gearTime, 0f, true);          // measure only
-            Gears.train(g2, left - (gw - used) / 2, middle - gh / 2, gw, gh, 4, gearTime, info == null ? 0.55f : 0.95f, true);
+            Decor.screen(g2, left, middle - gh / 2, gw, gh, gearTime, info == null ? 0.55f : 0.95f);
         }
         g2.dispose();
     }
@@ -827,7 +833,7 @@ public final class PlayerPage extends JPanel {
             });
             body.remove(stage);
             JPanel root = new JPanel(new BorderLayout());
-            root.setBackground(SCREEN);
+            root.setBackground(Theme.screen());
             root.add(stage, BorderLayout.CENTER);
             stage.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
             fullFrame.setContentPane(root);
@@ -898,6 +904,7 @@ public final class PlayerPage extends JPanel {
                 setVolume(volume.value - 0.05f);
                 break;
             case KeyEvent.VK_M: toggleMute(); break;
+            case KeyEvent.VK_O: toggleMono(); break;
             case KeyEvent.VK_F: setFullScreen(fullFrame == null); break;
             case KeyEvent.VK_ESCAPE:
                 if (fullFrame == null) return false;
@@ -916,30 +923,6 @@ public final class PlayerPage extends JPanel {
     void setDragActive(boolean on) {
         screen.drag = on;
         screen.repaint();
-    }
-
-    State snapshot() {
-        State s = new State();
-        for (int i = 0; i < model.size(); i++) s.files.add(model.get(i).file);
-        s.index = model.indexOf(current);
-        s.position = playback.position();
-        s.playing = playback.playing();
-        return s;
-    }
-
-    void restore(State s) {
-        for (File f : s.files) model.addElement(new Track(f));
-        countChanged();
-        if (s.index >= 0 && s.index < model.size()) load(model.get(s.index), s.playing, s.position);
-    }
-
-    /** Stops everything; called when this window is thrown away. */
-    void dispose() {
-        setFullScreen(false);
-        clock.stop();
-        loading++;
-        playback.close();
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys);
     }
 
     // ================================================================== parts
@@ -974,7 +957,7 @@ public final class PlayerPage extends JPanel {
             int w = getWidth(), h = getHeight();
             float arc = fullFrame == null ? 28 : 0;
             if (flying) {                                       // the picture is still on its way here
-                g2.setColor(SCREEN);
+                g2.setColor(Theme.screen());
                 g2.fill(new RoundRectangle2D.Float(0, 0, w, h, arc, arc));
                 g2.dispose();
                 return;
@@ -1020,7 +1003,7 @@ public final class PlayerPage extends JPanel {
                 public void paintIcon(Component c, Graphics g, int x, int y) {
                     if (!on) return;
                     Graphics2D g2 = Widgets.smooth(g);
-                    Gears.gear(g2, x + 7, y + 7, 7, 8, 0.2f, Theme.blue());
+                    Decor.token(g2, x + 7, y + 7, 7, 0.2f, Theme.blue());
                     g2.dispose();
                 }
 
@@ -1102,7 +1085,7 @@ public final class PlayerPage extends JPanel {
             if (isEnabled()) {
                 g2.setPaint(new GradientPaint(0, 0, Theme.blue(), w, 0, Theme.isDark() ? Theme.ACCENT : Theme.BLUE));
                 g2.fill(new RoundRectangle2D.Float(3, cy - 3, x - 3, 6, 6, 6));
-                Gears.gear(g2, x, cy, 9, 8, value * 40, Theme.isDark() ? Theme.BLUE : Theme.NAVY);
+                Decor.token(g2, x, cy, 9, value * 40, Theme.isDark() ? Theme.BLUE : Theme.NAVY);
             }
             g2.dispose();
         }
@@ -1145,7 +1128,7 @@ public final class PlayerPage extends JPanel {
                 g2.setColor(Fx.alpha(Theme.SURFACE2, 0));
                 ink = Theme.DIM;
             } else if (primary) {
-                g2.setColor(Theme.mix(Theme.ACCENT, new Color(0xE3F98F), h));
+                g2.setColor(Theme.mix(Theme.ACCENT, Theme.accentHover(), h));
                 ink = Theme.INK;
             } else if (on) {
                 g2.setColor(Theme.ACCENT_HI);
@@ -1239,6 +1222,17 @@ public final class PlayerPage extends JPanel {
                     if (icon.equals("repeat1")) {
                         line(g, 0.5, -2, 0.5, 2.5);
                         line(g, 0.5, -2, -1, -0.8);
+                    }
+                    break;
+                }
+                case "mono": {                       // two channels side by side, or one in the middle when on
+                    g.setStroke(new BasicStroke(1.7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    if (on) {
+                        g.draw(new Ellipse2D.Float(-8, -8, 16, 16));
+                        g.fill(new Ellipse2D.Float(-3, -3, 6, 6));
+                    } else {
+                        g.draw(new Ellipse2D.Float(-10, -6, 12, 12));
+                        g.draw(new Ellipse2D.Float(-2, -6, 12, 12));
                     }
                     break;
                 }
