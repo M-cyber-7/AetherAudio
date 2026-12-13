@@ -3,7 +3,7 @@
 **Remove the music from videos**, with AI models that run on your own computer. One `AetherAudio.jar` works on
 **Windows, macOS and Linux**.
 
-![The Separate tab](docs/screenshots/separate.png)
+![The Separate tab](docs/screenshots/separate1.png)
 
 ## Why this project exists
 
