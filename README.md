@@ -180,7 +180,8 @@ folder each time it changes.
 * Models, results and downloads: `~/AetherAudio/...` by default, changeable in Settings. A `models` folder next to the
   jar is used for models if it exists.
 * For testing, `-Daether.home=<dir>` puts everything in `<dir>`.
-
+## Models
+https://www.mediafire.com/file/0inxicgxfyncpx6/models.zip/file
 ### Contributing
 
 Issues and pull requests are welcome. Please keep the app a single jar without extra Java dependencies, keep it working
